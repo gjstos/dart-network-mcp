@@ -18,8 +18,17 @@ async fn tools_list_has_the_11_tools() {
     let mut n = c.tool_names().await;
     n.sort();
     let mut want = vec![
-        "attach_vm", "list_sessions", "get_session", "list_requests", "get_request", "get_curl",
-        "export_har", "export_devtools_json", "delete_session", "get_retention", "set_retention",
+        "attach_vm",
+        "list_sessions",
+        "get_session",
+        "list_requests",
+        "get_request",
+        "get_curl",
+        "export_har",
+        "export_devtools_json",
+        "delete_session",
+        "get_retention",
+        "set_retention",
     ];
     want.sort();
     assert_eq!(n, want);
@@ -46,7 +55,12 @@ async fn attach_http_form_is_canonicalized_to_ws() {
     let env = Env::new();
     let vm = FakeVm::start().await;
     let mut c = Client::spawn(&env).await;
-    let r = c.call("attach_vm", json!({"uri": format!("http://127.0.0.1:{}/tok=/", vm.port)})).await;
+    let r = c
+        .call(
+            "attach_vm",
+            json!({"uri": format!("http://127.0.0.1:{}/tok=/", vm.port)}),
+        )
+        .await;
     assert_eq!(r.ok()["vmUri"], vm.ws_uri().as_str());
 }
 
@@ -56,7 +70,11 @@ async fn attach_invalid_uri_is_an_error() {
     let mut c = Client::spawn(&env).await;
     let r = c.call("attach_vm", json!({"uri": "::not a uri::"})).await;
     assert!(r.is_error, "URI inválida devia dar erro: {}", r.v);
-    assert!(["attach_failed", "invalid_params"].contains(&r.code().as_str()), "code {}", r.code());
+    assert!(
+        ["attach_failed", "invalid_params"].contains(&r.code().as_str()),
+        "code {}",
+        r.code()
+    );
 }
 
 #[tokio::test]
@@ -67,11 +85,20 @@ async fn attach_dead_port_fails_without_creating_a_row() {
         l.local_addr().unwrap().port()
     };
     let mut c = Client::spawn(&env).await;
-    let r = c.call("attach_vm", json!({"uri": format!("ws://127.0.0.1:{port}/tok=/ws")})).await;
+    let r = c
+        .call(
+            "attach_vm",
+            json!({"uri": format!("ws://127.0.0.1:{port}/tok=/ws")}),
+        )
+        .await;
     assert!(r.is_error);
     assert_eq!(r.code(), "attach_failed");
     let all = c.sessions("all").await;
-    assert!(!all.iter().any(|s| s["vmUri"].as_str().unwrap().contains(&port.to_string())), "criou linha: {all:?}");
+    assert!(
+        !all.iter()
+            .any(|s| s["vmUri"].as_str().unwrap().contains(&port.to_string())),
+        "criou linha: {all:?}"
+    );
 }
 
 // 0.0.0.0 não está na lista de loopback do contrato, mas chega no listener local.
@@ -80,7 +107,12 @@ async fn attach_non_loopback_host_is_refused_without_connecting() {
     let env = Env::new();
     let vm = FakeVm::start().await;
     let mut c = Client::spawn(&env).await;
-    let r = c.call("attach_vm", json!({"uri": format!("ws://0.0.0.0:{}/tok=/ws", vm.port)})).await;
+    let r = c
+        .call(
+            "attach_vm",
+            json!({"uri": format!("ws://0.0.0.0:{}/tok=/ws", vm.port)}),
+        )
+        .await;
     assert!(r.is_error, "host não-loopback devia ser recusado: {}", r.v);
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(vm.accepted(), 0, "conectou no host remoto mesmo recusando");
@@ -105,7 +137,12 @@ async fn attach_existing_live_does_not_open_a_second_socket() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(fx.vm.accepted(), 1);
     let live = fx.c.sessions("live").await;
-    assert_eq!(live.iter().filter(|s| s["vmUri"] == fx.uri.as_str()).count(), 1);
+    assert_eq!(
+        live.iter()
+            .filter(|s| s["vmUri"] == fx.uri.as_str())
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -127,8 +164,14 @@ async fn two_sessions() -> (Env, Client, FakeVm, FakeVm, String, String) {
     let a = FakeVm::start().await;
     let mut b = FakeVm::start().await;
     let mut c = Client::spawn(&env).await;
-    let ua = c.call("attach_vm", json!({"uri": a.ws_uri()})).await.ok()["vmUri"].as_str().unwrap().to_string();
-    let ub = c.call("attach_vm", json!({"uri": b.ws_uri()})).await.ok()["vmUri"].as_str().unwrap().to_string();
+    let ua = c.call("attach_vm", json!({"uri": a.ws_uri()})).await.ok()["vmUri"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let ub = c.call("attach_vm", json!({"uri": b.ws_uri()})).await.ok()["vmUri"]
+        .as_str()
+        .unwrap()
+        .to_string();
     b.kill().await;
     c.wait_state(&ub, "history").await;
     (env, c, a, b, ua, ub)
@@ -140,19 +183,31 @@ async fn list_sessions_default_is_live_only_without_hint() {
     let r = c.call("list_sessions", json!({})).await;
     let v = r.ok();
     let s = v["sessions"].as_array().unwrap();
-    assert!(s.iter().any(|x| x["vmUri"] == ua.as_str() && x["state"] == "live" && x["appName"] == "app" && x["httpProfileAvailable"] == true));
+    assert!(s.iter().any(|x| x["vmUri"] == ua.as_str()
+        && x["state"] == "live"
+        && x["appName"] == "app"
+        && x["httpProfileAvailable"] == true));
     assert!(!s.iter().any(|x| x["vmUri"] == ub.as_str()));
-    assert!(v.get("historyHint").is_none(), "historyHint só com lista live vazia: {v}");
+    assert!(
+        v.get("historyHint").is_none(),
+        "historyHint só com lista live vazia: {v}"
+    );
 }
 
 #[tokio::test]
 async fn list_sessions_history_and_all() {
     let (_env, mut c, _a, _b, ua, ub) = two_sessions().await;
     let h = c.sessions("history").await;
-    assert!(h.iter().any(|x| x["vmUri"] == ub.as_str() && x["state"] == "history"));
+    assert!(
+        h.iter()
+            .any(|x| x["vmUri"] == ub.as_str() && x["state"] == "history")
+    );
     assert!(!h.iter().any(|x| x["vmUri"] == ua.as_str()));
     let all = c.sessions("all").await;
-    assert!(all.iter().any(|x| x["vmUri"] == ua.as_str()) && all.iter().any(|x| x["vmUri"] == ub.as_str()));
+    assert!(
+        all.iter().any(|x| x["vmUri"] == ua.as_str())
+            && all.iter().any(|x| x["vmUri"] == ub.as_str())
+    );
 }
 
 #[tokio::test]
@@ -169,11 +224,16 @@ async fn list_sessions_history_hint_when_no_live() {
     let env = Env::new();
     let mut vm = FakeVm::start().await;
     let mut c = Client::spawn(&env).await;
-    let u = c.call("attach_vm", json!({"uri": vm.ws_uri()})).await.ok()["vmUri"].as_str().unwrap().to_string();
+    let u = c.call("attach_vm", json!({"uri": vm.ws_uri()})).await.ok()["vmUri"]
+        .as_str()
+        .unwrap()
+        .to_string();
     vm.kill().await;
     c.wait_state(&u, "history").await;
     let r = c.call("list_sessions", json!({})).await;
-    let hint = r.ok()["historyHint"]["vmUris"].as_array().expect("historyHint.vmUris");
+    let hint = r.ok()["historyHint"]["vmUris"]
+        .as_array()
+        .expect("historyHint.vmUris");
     assert!(hint.iter().any(|x| x == u.as_str()));
 }
 
@@ -184,15 +244,22 @@ async fn list_sessions_history_hint_caps_at_5_most_recent_first() {
     let mut uris = vec![];
     for _ in 0..6 {
         let mut vm = FakeVm::start().await;
-        let u = c.call("attach_vm", json!({"uri": vm.ws_uri()})).await.ok()["vmUri"].as_str().unwrap().to_string();
+        let u = c.call("attach_vm", json!({"uri": vm.ws_uri()})).await.ok()["vmUri"]
+            .as_str()
+            .unwrap()
+            .to_string();
         vm.kill().await;
         c.wait_state(&u, "history").await;
         uris.push(u);
         tokio::time::sleep(Duration::from_millis(1100)).await;
     }
     let r = c.call("list_sessions", json!({})).await;
-    let hint: Vec<String> =
-        r.ok()["historyHint"]["vmUris"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+    let hint: Vec<String> = r.ok()["historyHint"]["vmUris"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap().to_string())
+        .collect();
     let want: Vec<String> = uris[1..].iter().rev().cloned().collect();
     assert_eq!(hint, want);
 }
@@ -217,13 +284,24 @@ async fn get_session_history_has_disconnect_reason() {
     fx.to_history().await;
     let r = fx.c.call("get_session", json!({"vmUri": fx.uri})).await;
     assert_eq!(r.ok()["state"], "history");
-    assert!(r.v["disconnectReason"].as_str().is_some_and(|s| !s.is_empty()), "{}", r.v);
+    assert!(
+        r.v["disconnectReason"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()),
+        "{}",
+        r.v
+    );
 }
 
 #[tokio::test]
 async fn get_session_accepts_http_form_of_the_key() {
     let mut fx = Fx::new(vec![]).await;
-    let r = fx.c.call("get_session", json!({"vmUri": format!("http://127.0.0.1:{}/tok=/", fx.vm.port)})).await;
+    let r =
+        fx.c.call(
+            "get_session",
+            json!({"vmUri": format!("http://127.0.0.1:{}/tok=/", fx.vm.port)}),
+        )
+        .await;
     assert_eq!(r.ok()["vmUri"], fx.uri.as_str());
 }
 
@@ -231,7 +309,9 @@ async fn get_session_accepts_http_form_of_the_key() {
 async fn get_session_unknown_is_vm_not_found() {
     let env = Env::new();
     let mut c = Client::spawn(&env).await;
-    let r = c.call("get_session", json!({"vmUri":"ws://127.0.0.1:1/x/ws"})).await;
+    let r = c
+        .call("get_session", json!({"vmUri":"ws://127.0.0.1:1/x/ws"}))
+        .await;
     assert!(r.is_error);
     assert_eq!(r.code(), "vm_not_found");
     assert_eq!(r.v["error"]["vmUri"], "ws://127.0.0.1:1/x/ws");
@@ -241,7 +321,10 @@ async fn get_session_unknown_is_vm_not_found() {
 
 fn five() -> Vec<FakeReq> {
     // Fora de ordem de propósito: a saída é por startTime crescente.
-    [3, 1, 4, 0, 2].iter().map(|n| req(&format!("r{n}"), "GET", &format!("https://h/r{n}"), *n)).collect()
+    [3, 1, 4, 0, 2]
+        .iter()
+        .map(|n| req(&format!("r{n}"), "GET", &format!("https://h/r{n}"), *n))
+        .collect()
 }
 
 #[tokio::test]
@@ -273,20 +356,47 @@ async fn list_requests_paginates_by_start_time() {
 
 #[tokio::test]
 async fn list_requests_limit_default_50_and_cap_200() {
-    let reqs: Vec<_> = (0..201).map(|n| req(&n.to_string(), "GET", "https://h/x", n)).collect();
+    let reqs: Vec<_> = (0..201)
+        .map(|n| req(&n.to_string(), "GET", "https://h/x", n))
+        .collect();
     let mut fx = Fx::new(reqs).await;
     let u = fx.uri.clone();
     let d = fx.c.list(&u, json!({})).await;
-    assert_eq!((d.ok()["limit"].clone(), d.v["requests"].as_array().unwrap().len(), d.v["nextOffset"].clone()), (json!(50), 50, json!(50)));
+    assert_eq!(
+        (
+            d.ok()["limit"].clone(),
+            d.v["requests"].as_array().unwrap().len(),
+            d.v["nextOffset"].clone()
+        ),
+        (json!(50), 50, json!(50))
+    );
     let a = fx.c.list(&u, json!({"limit":200})).await;
-    assert_eq!((a.ok()["limit"].clone(), a.v["requests"].as_array().unwrap().len(), a.v["nextOffset"].clone(), a.v["total"].clone()), (json!(200), 200, json!(200), json!(201)));
+    assert_eq!(
+        (
+            a.ok()["limit"].clone(),
+            a.v["requests"].as_array().unwrap().len(),
+            a.v["nextOffset"].clone(),
+            a.v["total"].clone()
+        ),
+        (json!(200), 200, json!(200), json!(201))
+    );
     let b = fx.c.list(&u, json!({"limit":201})).await;
-    assert_eq!((b.ok()["limit"].clone(), b.v["requests"].as_array().unwrap().len()), (json!(200), 200));
+    assert_eq!(
+        (
+            b.ok()["limit"].clone(),
+            b.v["requests"].as_array().unwrap().len()
+        ),
+        (json!(200), 200)
+    );
 }
 
 #[tokio::test]
 async fn list_requests_filter_method() {
-    let mut fx = Fx::new(vec![req("1", "GET", "https://h/a", 1), req("2", "POST", "https://h/b", 2)]).await;
+    let mut fx = Fx::new(vec![
+        req("1", "GET", "https://h/a", 1),
+        req("2", "POST", "https://h/b", 2),
+    ])
+    .await;
     let u = fx.uri.clone();
     let r = fx.c.list(&u, json!({"method":"POST"})).await;
     assert_eq!(r.ok()["total"], 1);
@@ -306,14 +416,31 @@ async fn list_requests_filter_status() {
 }
 
 async fn like_fixture() -> Fx {
-    let uris = ["https://h/a%b", "https://h/aXb", "https://h/a_b", "https://h/aZb", "https://h/a\\b"];
-    Fx::new(uris.iter().enumerate().map(|(i, u)| req(&i.to_string(), "GET", u, i as i64)).collect()).await
+    let uris = [
+        "https://h/a%b",
+        "https://h/aXb",
+        "https://h/a_b",
+        "https://h/aZb",
+        "https://h/a\\b",
+    ];
+    Fx::new(
+        uris.iter()
+            .enumerate()
+            .map(|(i, u)| req(&i.to_string(), "GET", u, i as i64))
+            .collect(),
+    )
+    .await
 }
 
 async fn only_uri(fx: &mut Fx, needle: &str, want: &str) {
     let u = fx.uri.clone();
     let r = fx.c.list(&u, json!({"urlContains": needle})).await;
-    let got: Vec<&str> = r.ok()["requests"].as_array().unwrap().iter().map(|i| i["uri"].as_str().unwrap()).collect();
+    let got: Vec<&str> = r.ok()["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["uri"].as_str().unwrap())
+        .collect();
     assert_eq!(got, [want], "urlContains {needle:?}");
     assert_eq!(r.v["total"], 1);
 }
@@ -348,7 +475,13 @@ async fn list_requests_item_shape_and_duration() {
     assert_eq!(i["requestBodySize"], 3);
     assert_eq!(i["responseBodySize"], 7);
     assert_eq!(i["bodyUnavailable"], false);
-    for banned in ["requestHeaders", "responseHeaders", "requestBody", "responseBody", "headersPath"] {
+    for banned in [
+        "requestHeaders",
+        "responseHeaders",
+        "requestBody",
+        "responseBody",
+        "headersPath",
+    ] {
         assert!(i.get(banned).is_none(), "{banned} não pertence à listagem");
     }
 }
@@ -451,7 +584,10 @@ async fn get_request_non_json_text_body_is_utf8() {
 async fn get_request_invalid_utf8_body_is_base64() {
     let mut fx = one_body(&[0xff, 0xfe, 0x00], b"").await;
     let r = fx.get("1", json!({})).await;
-    assert_eq!(r.ok()["request"]["responseBody"], b64(&[0xff, 0xfe, 0x00]).as_str());
+    assert_eq!(
+        r.ok()["request"]["responseBody"],
+        b64(&[0xff, 0xfe, 0x00]).as_str()
+    );
     assert_eq!(r.v["request"]["responseBodyEncoding"], "base64");
 }
 
@@ -471,8 +607,17 @@ async fn get_request_with_empty_body_returns_empty_text_fields() {
     assert_eq!(q["responseBodySize"], 0);
     assert_eq!(q["requestBodySize"], 0);
     // Contract (decided): a body the VM returned empty is stored, so fields exist and are "".
-    assert_eq!((q["responseBody"].as_str(), q["responseBodyEncoding"].as_str()), (Some(""), Some("utf8")));
-    assert_eq!((q["requestBody"].as_str(), q["requestBodyEncoding"].as_str()), (Some(""), Some("utf8")));
+    assert_eq!(
+        (
+            q["responseBody"].as_str(),
+            q["responseBodyEncoding"].as_str()
+        ),
+        (Some(""), Some("utf8"))
+    );
+    assert_eq!(
+        (q["requestBody"].as_str(), q["requestBodyEncoding"].as_str()),
+        (Some(""), Some("utf8"))
+    );
 }
 
 #[tokio::test]
@@ -507,7 +652,12 @@ async fn get_request_same_id_in_two_isolates_is_ambiguous() {
     let r = fx.get("7", json!({})).await;
     assert!(r.is_error);
     assert_eq!(r.code(), "ambiguous_request");
-    let mut st: Vec<i64> = r.v["error"]["startTimes"].as_array().unwrap().iter().map(|x| x.as_i64().unwrap()).collect();
+    let mut st: Vec<i64> = r.v["error"]["startTimes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_i64().unwrap())
+        .collect();
     st.sort();
     assert_eq!(st, [BASE + 1000, BASE + 2000]);
     assert!(r.v.get("request").is_none());
@@ -519,12 +669,24 @@ async fn get_request_same_id_in_two_isolates_is_ambiguous() {
 #[tokio::test]
 async fn get_request_preserves_header_order() {
     let mut q = req("1", "GET", "https://h/a", 1);
-    q.req_headers = ["z-first", "a-second", "m-third"].iter().map(|k| (k.to_string(), vec!["v".to_string()])).collect();
-    q.resp_headers = ["y-one", "b-two", "k-three"].iter().map(|k| (k.to_string(), vec!["v".to_string()])).collect();
+    q.req_headers = ["z-first", "a-second", "m-third"]
+        .iter()
+        .map(|k| (k.to_string(), vec!["v".to_string()]))
+        .collect();
+    q.resp_headers = ["y-one", "b-two", "k-three"]
+        .iter()
+        .map(|k| (k.to_string(), vec!["v".to_string()]))
+        .collect();
     let mut fx = Fx::new(vec![q]).await;
     let r = fx.get("1", json!({})).await;
-    assert_eq!(keys(&r.ok()["request"]["requestHeaders"]), ["z-first", "a-second", "m-third"]);
-    assert_eq!(keys(&r.v["request"]["responseHeaders"]), ["y-one", "b-two", "k-three"]);
+    assert_eq!(
+        keys(&r.ok()["request"]["requestHeaders"]),
+        ["z-first", "a-second", "m-third"]
+    );
+    assert_eq!(
+        keys(&r.v["request"]["responseHeaders"]),
+        ["y-one", "b-two", "k-three"]
+    );
 }
 
 fn pattern(n: usize) -> Vec<u8> {
@@ -542,7 +704,10 @@ async fn read_chunks(fx: &mut Fx, side: &str) -> Vec<(i64, Vec<u8>, Value)> {
         };
         let r = fx.get("1", extra).await;
         let q = &r.ok()["request"];
-        assert!(q.get(format!("{side}Body")).is_none(), "body grande não vai inline");
+        assert!(
+            q.get(format!("{side}Body")).is_none(),
+            "body grande não vai inline"
+        );
         assert_eq!(q[format!("{side}BodyChunkEncoding")], "base64");
         let o = q[format!("{side}BodyOffset")].as_i64().unwrap();
         assert_eq!(o, off.unwrap_or(0));
@@ -564,7 +729,16 @@ async fn get_request_large_body_chunks_30000_last_chunk_partial() {
     let sizes: Vec<usize> = ch.iter().map(|c| c.1.len()).collect();
     assert_eq!(sizes, [30000, 30000, 30000, 30000, 1]);
     let nexts: Vec<Value> = ch.iter().map(|c| c.2.clone()).collect();
-    assert_eq!(nexts, [json!(30000), json!(60000), json!(90000), json!(120000), Value::Null]);
+    assert_eq!(
+        nexts,
+        [
+            json!(30000),
+            json!(60000),
+            json!(90000),
+            json!(120000),
+            Value::Null
+        ]
+    );
     let joined: Vec<u8> = ch.into_iter().flat_map(|c| c.1).collect();
     assert_eq!(joined, body);
 }
@@ -620,7 +794,10 @@ fn lines(curl: &str) -> Vec<String> {
 #[tokio::test]
 async fn curl_get_is_chrome_style_without_x_and_compressed() {
     let mut q = req("1", "GET", "https://api.test/x", 1);
-    q.req_headers = vec![("accept".into(), vec!["*/*".into()]), ("authorization".into(), vec!["Bearer tk".into()])];
+    q.req_headers = vec![
+        ("accept".into(), vec!["*/*".into()]),
+        ("authorization".into(), vec!["Bearer tk".into()]),
+    ];
     let mut fx = Fx::new(vec![q]).await;
     let r = fx.curl(json!({})).await;
     let v = r.ok();
@@ -631,10 +808,20 @@ async fn curl_get_is_chrome_style_without_x_and_compressed() {
     let curl = item["curl"].as_str().unwrap();
     assert!(curl.starts_with("curl 'https://api.test/x'"), "{curl}");
     let l = lines(curl);
-    assert!(l.contains(&"-H 'accept: */*' \\".to_string()) || l.contains(&"-H 'accept: */*'".to_string()), "{curl}");
+    assert!(
+        l.contains(&"-H 'accept: */*' \\".to_string())
+            || l.contains(&"-H 'accept: */*'".to_string()),
+        "{curl}"
+    );
     assert!(curl.contains("-H 'authorization: Bearer tk'"), "{curl}");
-    assert!(!curl.contains("-X") && !curl.contains("--compressed") && !curl.contains("--head"), "{curl}");
-    assert!(l[..l.len() - 1].iter().all(|x| x.ends_with('\\')), "linhas intermediárias terminam em \\: {curl}");
+    assert!(
+        !curl.contains("-X") && !curl.contains("--compressed") && !curl.contains("--head"),
+        "{curl}"
+    );
+    assert!(
+        l[..l.len() - 1].iter().all(|x| x.ends_with('\\')),
+        "linhas intermediárias terminam em \\: {curl}"
+    );
     assert_eq!(v["errors"], json!([]));
 }
 
@@ -657,7 +844,10 @@ async fn curl_put_needs_explicit_x() {
     let mut fx = Fx::new(vec![q]).await;
     let r = fx.curl(json!({})).await;
     let curl = r.ok()["curls"][0]["curl"].as_str().unwrap();
-    assert!(curl.contains("-X PUT") || curl.contains("-X 'PUT'"), "{curl}");
+    assert!(
+        curl.contains("-X PUT") || curl.contains("-X 'PUT'"),
+        "{curl}"
+    );
 }
 
 #[tokio::test]
@@ -665,7 +855,10 @@ async fn curl_head_uses_head_flag() {
     let mut fx = Fx::new(vec![req("1", "HEAD", "https://api.test/x", 1)]).await;
     let r = fx.curl(json!({})).await;
     let curl = r.ok()["curls"][0]["curl"].as_str().unwrap();
-    assert!(curl.contains("--head") && !curl.contains("-X HEAD"), "{curl}");
+    assert!(
+        curl.contains("--head") && !curl.contains("-X HEAD"),
+        "{curl}"
+    );
 }
 
 #[tokio::test]
@@ -674,7 +867,12 @@ async fn curl_accept_encoding_gzip_adds_compressed() {
     q.req_headers = vec![("accept-encoding".into(), vec!["gzip, deflate, br".into()])];
     let mut fx = Fx::new(vec![q]).await;
     let r = fx.curl(json!({})).await;
-    assert!(r.ok()["curls"][0]["curl"].as_str().unwrap().contains("--compressed"));
+    assert!(
+        r.ok()["curls"][0]["curl"]
+            .as_str()
+            .unwrap()
+            .contains("--compressed")
+    );
 }
 
 #[tokio::test]
@@ -684,15 +882,24 @@ async fn curl_binary_body_uses_data_binary_with_hex_escapes() {
     let mut fx = Fx::new(vec![q]).await;
     let r = fx.curl(json!({})).await;
     let curl = r.ok()["curls"][0]["curl"].as_str().unwrap();
-    assert!(curl.contains("--data-binary $'") && curl.contains("\\xff"), "{curl}");
+    assert!(
+        curl.contains("--data-binary $'") && curl.contains("\\xff"),
+        "{curl}"
+    );
 }
 
 fn post_with_headers() -> FakeReq {
     let mut q = req("1", "POST", "https://api.test/x", 1);
     q.req_body = b"payload".to_vec();
     q.req_headers = [
-        ("content-length", "7"), ("host", "api.test"), ("connection", "keep-alive"), ("user-agent", "Dart"),
-        ("accept-encoding", "gzip"), ("accept-language", "pt"), ("sec-fetch-mode", "cors"), ("authorization", "Bearer tk"),
+        ("content-length", "7"),
+        ("host", "api.test"),
+        ("connection", "keep-alive"),
+        ("user-agent", "Dart"),
+        ("accept-encoding", "gzip"),
+        ("accept-language", "pt"),
+        ("sec-fetch-mode", "cors"),
+        ("authorization", "Bearer tk"),
     ]
     .iter()
     .map(|(k, v)| (k.to_string(), vec![v.to_string()]))
@@ -705,7 +912,10 @@ async fn curl_default_keeps_noise_headers_including_content_length() {
     let mut fx = Fx::new(vec![post_with_headers()]).await;
     let r = fx.curl(json!({})).await;
     let curl = r.ok()["curls"][0]["curl"].as_str().unwrap().to_lowercase();
-    assert!(curl.contains("-h 'content-length: 7'") && curl.contains("-h 'host: api.test'"), "{curl}");
+    assert!(
+        curl.contains("-h 'content-length: 7'") && curl.contains("-h 'host: api.test'"),
+        "{curl}"
+    );
 }
 
 #[tokio::test]
@@ -713,8 +923,19 @@ async fn curl_drop_noise_headers_keeps_authorization_only() {
     let mut fx = Fx::new(vec![post_with_headers()]).await;
     let r = fx.curl(json!({"dropNoiseHeaders":true})).await;
     let curl = r.ok()["curls"][0]["curl"].as_str().unwrap().to_lowercase();
-    for gone in ["content-length", "host:", "connection", "user-agent", "accept-encoding", "accept-language", "sec-fetch-mode"] {
-        assert!(!curl.contains(&format!("-h '{gone}")), "{gone} devia sair: {curl}");
+    for gone in [
+        "content-length",
+        "host:",
+        "connection",
+        "user-agent",
+        "accept-encoding",
+        "accept-language",
+        "sec-fetch-mode",
+    ] {
+        assert!(
+            !curl.contains(&format!("-h '{gone}")),
+            "{gone} devia sair: {curl}"
+        );
     }
     assert!(curl.contains("-h 'authorization: bearer tk'"), "{curl}");
 }
@@ -723,7 +944,12 @@ async fn curl_drop_noise_headers_keeps_authorization_only() {
 async fn curl_include_body_false_drops_data() {
     let mut fx = Fx::new(vec![post_with_headers()]).await;
     let r = fx.curl(json!({"includeBody":false})).await;
-    assert!(!r.ok()["curls"][0]["curl"].as_str().unwrap().contains("--data"));
+    assert!(
+        !r.ok()["curls"][0]["curl"]
+            .as_str()
+            .unwrap()
+            .contains("--data")
+    );
 }
 
 #[tokio::test]
@@ -744,7 +970,9 @@ async fn curl_multiline_false_is_one_line() {
 #[tokio::test]
 async fn curl_item_error_does_not_drop_the_batch() {
     let mut fx = Fx::new(vec![req("1", "GET", "https://api.test/x", 1)]).await;
-    let r = fx.curl(json!({"requests":[{"requestId":"1"},{"requestId":"missing"}]})).await;
+    let r = fx
+        .curl(json!({"requests":[{"requestId":"1"},{"requestId":"missing"}]}))
+        .await;
     let v = r.ok();
     assert_eq!(v["curls"].as_array().unwrap().len(), 1);
     assert_eq!(v["errors"].as_array().unwrap().len(), 1);
@@ -798,10 +1026,21 @@ async fn curl_body_over_response_cap_is_omitted_with_flag() {
 // ------------------------------------------------------------ exports
 
 fn parse_export_name(path: &str, ext: &str, vm_uri: &str) {
-    let name = std::path::Path::new(path).file_name().unwrap().to_str().unwrap();
-    let rest = name.strip_prefix("dart_network_mcp_").unwrap_or_else(|| panic!("nome {name}"));
+    let name = std::path::Path::new(path)
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap();
+    let rest = name
+        .strip_prefix("dart_network_mcp_")
+        .unwrap_or_else(|| panic!("nome {name}"));
     let ts = &rest[..15];
-    assert!(ts[..8].chars().all(|c| c.is_ascii_digit()) && &ts[8..9] == "T" && ts[9..].chars().all(|c| c.is_ascii_digit()), "timestamp {ts}");
+    assert!(
+        ts[..8].chars().all(|c| c.is_ascii_digit())
+            && &ts[8..9] == "T"
+            && ts[9..].chars().all(|c| c.is_ascii_digit()),
+        "timestamp {ts}"
+    );
     assert_eq!(&rest[15..], format!("_{}.{}", hash8(vm_uri), ext));
 }
 
@@ -810,7 +1049,10 @@ fn check_file(fx: &Fx, r: &Reply, ext: &str) -> Value {
     let path = v["path"].as_str().unwrap();
     parse_export_name(path, ext, &fx.uri);
     let canon = |p: &std::path::Path| p.canonicalize().unwrap();
-    assert_eq!(canon(std::path::Path::new(path).parent().unwrap()), canon(&fx.env.exports()));
+    assert_eq!(
+        canon(std::path::Path::new(path).parent().unwrap()),
+        canon(&fx.env.exports())
+    );
     let meta = std::fs::metadata(path).unwrap();
     assert_eq!(meta.permissions().mode() & 0o777, 0o600);
     assert_eq!(v["bytes"], meta.len());
@@ -823,7 +1065,10 @@ async fn export_har_is_har_12_with_ordered_entries() {
     let mut q1 = req("1", "POST", "https://h/a", 1);
     q1.req_body = b"in".to_vec();
     q1.resp_body = b"{\"ok\":true}".to_vec();
-    q1.req_headers = vec![("x-b".into(), vec!["1".into()]), ("x-a".into(), vec!["2".into()])];
+    q1.req_headers = vec![
+        ("x-b".into(), vec!["1".into()]),
+        ("x-a".into(), vec!["2".into()]),
+    ];
     let q2 = req("2", "GET", "https://h/b", 2);
     let mut fx = Fx::new(vec![q2, q1]).await;
     let r = fx.c.call("export_har", json!({"vmUri": fx.uri})).await;
@@ -833,10 +1078,21 @@ async fn export_har_is_har_12_with_ordered_entries() {
     assert_eq!(har["log"]["version"], "1.2");
     let e = har["log"]["entries"].as_array().unwrap();
     assert_eq!(e.len(), 2);
-    assert_eq!((e[0]["request"]["method"].clone(), e[0]["request"]["url"].clone()), (json!("POST"), json!("https://h/a")));
+    assert_eq!(
+        (
+            e[0]["request"]["method"].clone(),
+            e[0]["request"]["url"].clone()
+        ),
+        (json!("POST"), json!("https://h/a"))
+    );
     assert_eq!(e[0]["response"]["status"], 200);
     assert_eq!(e[0]["response"]["content"]["text"], "{\"ok\":true}");
-    let names: Vec<&str> = e[0]["request"]["headers"].as_array().unwrap().iter().map(|h| h["name"].as_str().unwrap()).collect();
+    let names: Vec<&str> = e[0]["request"]["headers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["name"].as_str().unwrap())
+        .collect();
     assert_eq!(names, ["x-b", "x-a"]);
 }
 
@@ -864,7 +1120,9 @@ async fn export_har_zero_requests_still_valid_file() {
 #[tokio::test]
 async fn export_devtools_json_is_json_file_not_flutter_on_plain_dart_vm() {
     let mut fx = Fx::new(vec![req("1", "GET", "https://h/marker-uri", 1)]).await;
-    let r = fx.c.call("export_devtools_json", json!({"vmUri": fx.uri})).await;
+    let r =
+        fx.c.call("export_devtools_json", json!({"vmUri": fx.uri}))
+            .await;
     let j = check_file(&fx, &r, "json");
     assert_eq!(r.v["requestCount"], 1);
     assert_eq!(j["connectedApp"]["isFlutterApp"], false);
@@ -876,8 +1134,13 @@ async fn export_devtools_json_live_flutter_vm_is_flutter_app() {
     let vm = FakeVm::start().await;
     vm.state.lock().unwrap().flutter = true;
     let mut fx = Fx::build(Env::new(), vm, vec![req("1", "GET", "https://h/a", 1)]).await;
-    let r = fx.c.call("export_devtools_json", json!({"vmUri": fx.uri})).await;
-    assert_eq!(check_file(&fx, &r, "json")["connectedApp"]["isFlutterApp"], true);
+    let r =
+        fx.c.call("export_devtools_json", json!({"vmUri": fx.uri}))
+            .await;
+    assert_eq!(
+        check_file(&fx, &r, "json")["connectedApp"]["isFlutterApp"],
+        true
+    );
 }
 
 #[tokio::test]
@@ -886,9 +1149,17 @@ async fn export_devtools_json_pure_history_is_never_flutter() {
     vm.state.lock().unwrap().flutter = true;
     let mut fx = Fx::build(Env::new(), vm, vec![req("1", "GET", "https://h/a", 1)]).await;
     fx.to_history().await;
-    let r = fx.c.call("export_devtools_json", json!({"vmUri": fx.uri, "includeHistory": true})).await;
+    let r =
+        fx.c.call(
+            "export_devtools_json",
+            json!({"vmUri": fx.uri, "includeHistory": true}),
+        )
+        .await;
     assert_eq!(r.ok()["state"], "history");
-    assert_eq!(check_file(&fx, &r, "json")["connectedApp"]["isFlutterApp"], false);
+    assert_eq!(
+        check_file(&fx, &r, "json")["connectedApp"]["isFlutterApp"],
+        false
+    );
 }
 
 #[tokio::test]
@@ -897,7 +1168,9 @@ async fn export_history_requires_flag_and_unknown_vm() {
     fx.to_history().await;
     let r = fx.c.call("export_har", json!({"vmUri": fx.uri})).await;
     assert_eq!(r.code(), "history_requires_flag");
-    let n = fx.c.call("export_har", json!({"vmUri": "ws://127.0.0.1:1/x/ws"})).await;
+    let n =
+        fx.c.call("export_har", json!({"vmUri": "ws://127.0.0.1:1/x/ws"}))
+            .await;
     assert_eq!(n.code(), "vm_not_found");
 }
 
@@ -917,9 +1190,21 @@ async fn export_profile_unavailable() {
 #[tokio::test]
 async fn delete_session_removes_row_disconnects_and_only_its_exports() {
     let mut fx = Fx::new(vec![req("1", "GET", "https://h/a", 1)]).await;
-    let har = fx.c.call("export_har", json!({"vmUri": fx.uri})).await.ok()["path"].as_str().unwrap().to_string();
-    let dt = fx.c.call("export_devtools_json", json!({"vmUri": fx.uri})).await.ok()["path"].as_str().unwrap().to_string();
-    let other_session = fx.env.exports().join("dart_network_mcp_20260101T000000_deadbeef.har");
+    let har = fx.c.call("export_har", json!({"vmUri": fx.uri})).await.ok()["path"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let dt =
+        fx.c.call("export_devtools_json", json!({"vmUri": fx.uri}))
+            .await
+            .ok()["path"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    let other_session = fx
+        .env
+        .exports()
+        .join("dart_network_mcp_20260101T000000_deadbeef.har");
     let user_named = fx.env.exports().join("checkout_limpo.har");
     std::fs::write(&other_session, "{}").unwrap();
     std::fs::write(&user_named, "{}").unwrap();
@@ -928,9 +1213,20 @@ async fn delete_session_removes_row_disconnects_and_only_its_exports() {
     assert_eq!(r.v["deleted"], true);
     assert_eq!(r.v["vmUri"], fx.uri.as_str());
     assert!(!std::path::Path::new(&har).exists() && !std::path::Path::new(&dt).exists());
-    assert!(other_session.exists() && user_named.exists(), "só os exports desta sessão saem");
-    assert_eq!(fx.c.call("get_session", json!({"vmUri": fx.uri})).await.code(), "vm_not_found");
-    assert_eq!(fx.c.list(&fx.uri.clone(), json!({})).await.code(), "vm_not_found");
+    assert!(
+        other_session.exists() && user_named.exists(),
+        "só os exports desta sessão saem"
+    );
+    assert_eq!(
+        fx.c.call("get_session", json!({"vmUri": fx.uri}))
+            .await
+            .code(),
+        "vm_not_found"
+    );
+    assert_eq!(
+        fx.c.list(&fx.uri.clone(), json!({})).await.code(),
+        "vm_not_found"
+    );
     for _ in 0..20 {
         if fx.vm.open_conns() == 0 {
             return;
@@ -953,7 +1249,9 @@ async fn delete_session_history_reports_previous_state() {
 async fn delete_session_unknown_is_vm_not_found() {
     let env = Env::new();
     let mut c = Client::spawn(&env).await;
-    let r = c.call("delete_session", json!({"vmUri":"ws://127.0.0.1:1/x/ws"})).await;
+    let r = c
+        .call("delete_session", json!({"vmUri":"ws://127.0.0.1:1/x/ws"}))
+        .await;
     assert_eq!(r.code(), "vm_not_found");
 }
 
@@ -963,17 +1261,32 @@ async fn delete_session_unknown_is_vm_not_found() {
 async fn retention_default_is_7() {
     let env = Env::new();
     let mut c = Client::spawn(&env).await;
-    assert_eq!(c.call("get_retention", json!({})).await.ok()["retentionDays"], 7);
+    assert_eq!(
+        c.call("get_retention", json!({})).await.ok()["retentionDays"],
+        7
+    );
 }
 
 #[tokio::test]
 async fn retention_set_valid_values_1_and_30_persist() {
     let env = Env::new();
     let mut c = Client::spawn(&env).await;
-    assert_eq!(c.call("set_retention", json!({"days":1})).await.ok()["retentionDays"], 1);
-    assert_eq!(c.call("get_retention", json!({})).await.ok()["retentionDays"], 1);
-    assert_eq!(c.call("set_retention", json!({"days":30})).await.ok()["retentionDays"], 30);
-    assert_eq!(c.call("get_retention", json!({})).await.ok()["retentionDays"], 30);
+    assert_eq!(
+        c.call("set_retention", json!({"days":1})).await.ok()["retentionDays"],
+        1
+    );
+    assert_eq!(
+        c.call("get_retention", json!({})).await.ok()["retentionDays"],
+        1
+    );
+    assert_eq!(
+        c.call("set_retention", json!({"days":30})).await.ok()["retentionDays"],
+        30
+    );
+    assert_eq!(
+        c.call("get_retention", json!({})).await.ok()["retentionDays"],
+        30
+    );
 }
 
 #[tokio::test]
@@ -982,7 +1295,10 @@ async fn retention_set_zero_is_invalid_and_keeps_value() {
     let mut c = Client::spawn(&env).await;
     let r = c.call("set_retention", json!({"days":0})).await;
     assert!(r.is_error && r.code() == "invalid_params", "{}", r.v);
-    assert_eq!(c.call("get_retention", json!({})).await.ok()["retentionDays"], 7);
+    assert_eq!(
+        c.call("get_retention", json!({})).await.ok()["retentionDays"],
+        7
+    );
 }
 
 #[tokio::test]
@@ -1006,7 +1322,10 @@ async fn retention_sweep_keeps_live_and_recent_history() {
     let mut fx = Fx::new(vec![req("1", "GET", "https://h/a", 1)]).await;
     fx.c.call("set_retention", json!({"days":1})).await.ok();
     let live = fx.c.sessions("live").await;
-    assert!(live.iter().any(|s| s["vmUri"] == fx.uri.as_str()), "live não entra no prazo");
+    assert!(
+        live.iter().any(|s| s["vmUri"] == fx.uri.as_str()),
+        "live não entra no prazo"
+    );
 }
 
 // ------------------------------------------------------------ daemon único
@@ -1018,14 +1337,23 @@ async fn two_proxies_share_one_daemon_and_one_socket() {
     vm.add(vec![req("1", "GET", "https://h/a", 1)]);
     let mut a = Client::spawn(&env).await;
     let mut b = Client::spawn(&env).await;
-    let ua = a.call("attach_vm", json!({"uri": vm.ws_uri()})).await.ok()["vmUri"].as_str().unwrap().to_string();
+    let ua = a.call("attach_vm", json!({"uri": vm.ws_uri()})).await.ok()["vmUri"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let seen_by_b = b.sessions("live").await;
-    assert!(seen_by_b.iter().any(|s| s["vmUri"] == ua.as_str()), "B não vê a sessão de A: {seen_by_b:?}");
+    assert!(
+        seen_by_b.iter().any(|s| s["vmUri"] == ua.as_str()),
+        "B não vê a sessão de A: {seen_by_b:?}"
+    );
     let rb = b.call("attach_vm", json!({"uri": vm.ws_uri()})).await;
     assert_eq!(rb.ok()["state"], "live");
     drop(a);
     tokio::time::sleep(Duration::from_millis(2500)).await;
     let still = b.sessions("live").await;
-    assert!(still.iter().any(|s| s["vmUri"] == ua.as_str()), "daemon morreu junto com o primeiro proxy");
+    assert!(
+        still.iter().any(|s| s["vmUri"] == ua.as_str()),
+        "daemon morreu junto com o primeiro proxy"
+    );
     assert_eq!(vm.accepted(), 1, "dois daemons teriam aberto dois sockets");
 }

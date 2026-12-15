@@ -2,7 +2,7 @@
 use crate::vm::{RpcError, VmClient};
 use futures_util::future::join_all;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -60,7 +60,9 @@ pub fn default_dart_dtd_dir(env: &HashMap<String, String>, os: Os) -> PathBuf {
 
 fn is_ws_uri(raw: &str) -> bool {
     let lower = raw.to_ascii_lowercase();
-    ["ws://", "wss://"].iter().any(|p| lower.starts_with(p) && lower.len() > p.len())
+    ["ws://", "wss://"]
+        .iter()
+        .any(|p| lower.starts_with(p) && lower.len() > p.len())
 }
 
 fn json_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -68,11 +70,17 @@ fn json_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 /// DTD uris in priority order: env, modern `Dart/dtd` dir (every JSON file), legacy `~/.dart-tool` (name must hint at dtd).
-pub fn discover_dtd_uris(dtd_uri_env: Option<&str>, dart_dtd_dir: Option<&Path>, dart_tool_dir: Option<&Path>) -> Vec<String> {
+pub fn discover_dtd_uris(
+    dtd_uri_env: Option<&str>,
+    dart_dtd_dir: Option<&Path>,
+    dart_tool_dir: Option<&Path>,
+) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     let mut add = |raw: Option<&str>| {
-        let Some(raw) = raw.map(str::trim).filter(|r| is_ws_uri(r)) else { return };
+        let Some(raw) = raw.map(str::trim).filter(|r| is_ws_uri(r)) else {
+            return;
+        };
         if seen.insert(raw.to_string()) {
             out.push(raw.to_string());
         }
@@ -80,7 +88,9 @@ pub fn discover_dtd_uris(dtd_uri_env: Option<&str>, dart_dtd_dir: Option<&Path>,
     add(dtd_uri_env);
     let mut scan = |dir: Option<&Path>, require_name_hint: bool| {
         let Some(dir) = dir else { return };
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
         let mut files: Vec<PathBuf> = rd
             .filter_map(Result::ok)
             .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
@@ -92,8 +102,12 @@ pub fn discover_dtd_uris(dtd_uri_env: Option<&str>, dart_dtd_dir: Option<&Path>,
             if require_name_hint && !name.contains("dtd") && !name.contains("tooling-daemon") {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&f) else { continue };
-            let Ok(json) = serde_json::from_str::<Value>(&text) else { continue };
+            let Ok(text) = std::fs::read_to_string(&f) else {
+                continue;
+            };
+            let Ok(json) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
             if !json.is_object() {
                 continue;
             }
@@ -111,10 +125,17 @@ pub fn discover_dtd_uris(dtd_uri_env: Option<&str>, dart_dtd_dir: Option<&Path>,
 /// the only launcher-independent source, since `dart tooling-daemon --machine` prints it to stdout instead.
 pub const DEVTOOLS_PORTS: std::ops::Range<u16> = 9100..9120;
 
-pub async fn probe_devtools_dtd_uris(host: &str, ports: impl IntoIterator<Item = u16>) -> Vec<String> {
+pub async fn probe_devtools_dtd_uris(
+    host: &str,
+    ports: impl IntoIterator<Item = u16>,
+) -> Vec<String> {
     let found = join_all(ports.into_iter().map(|p| devtools_dtd_uri(host, p))).await;
     let mut seen = HashSet::new();
-    found.into_iter().flatten().filter(|u| seen.insert(u.clone())).collect()
+    found
+        .into_iter()
+        .flatten()
+        .filter(|u| seen.insert(u.clone()))
+        .collect()
 }
 
 async fn devtools_dtd_uri(host: &str, port: u16) -> Option<String> {
@@ -125,8 +146,13 @@ async fn devtools_dtd_uri(host: &str, port: u16) -> Option<String> {
 }
 
 async fn http_get(host: &str, port: u16, path: &str) -> Option<String> {
-    let mut s = tokio::time::timeout(Duration::from_millis(500), TcpStream::connect((host, port))).await.ok()?.ok()?;
-    let req = format!("GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\nAccept: application/json\r\n\r\n");
+    let mut s = tokio::time::timeout(Duration::from_millis(500), TcpStream::connect((host, port)))
+        .await
+        .ok()?
+        .ok()?;
+    let req = format!(
+        "GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\nAccept: application/json\r\n\r\n"
+    );
     let mut raw = Vec::new();
     tokio::time::timeout(Duration::from_secs(1), async {
         s.write_all(req.as_bytes()).await.ok()?;
@@ -150,7 +176,11 @@ fn parse_http_200_body(raw: &[u8]) -> Option<String> {
         l.starts_with("transfer-encoding:") && l.contains("chunked")
     });
     let body = &raw[split + 4..];
-    let bytes = if chunked { dechunk(body)? } else { body.to_vec() };
+    let bytes = if chunked {
+        dechunk(body)?
+    } else {
+        body.to_vec()
+    };
     String::from_utf8(bytes).ok()
 }
 
@@ -158,7 +188,11 @@ fn dechunk(mut b: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     loop {
         let nl = b.windows(2).position(|w| w == b"\r\n")?;
-        let size_str = std::str::from_utf8(&b[..nl]).ok()?.split(';').next()?.trim();
+        let size_str = std::str::from_utf8(&b[..nl])
+            .ok()?
+            .split(';')
+            .next()?
+            .trim();
         let size = usize::from_str_radix(size_str, 16).ok()?;
         b = &b[nl + 2..];
         if size == 0 {
@@ -174,7 +208,9 @@ fn dechunk(mut b: &[u8]) -> Option<Vec<u8>> {
 
 pub fn is_http_or_ws_uri(raw: &str) -> bool {
     let l = raw.to_ascii_lowercase();
-    ["http://", "https://", "ws://", "wss://"].iter().any(|p| l.starts_with(p))
+    ["http://", "https://", "ws://", "wss://"]
+        .iter()
+        .any(|p| l.starts_with(p))
 }
 
 /// First usable uri among the fields an editor's debug session may carry.
@@ -205,8 +241,13 @@ struct DebugSessions {
 
 const DTD_ASK_DEADLINE: Duration = Duration::from_secs(5);
 
-async fn dtd_call<T: serde::de::DeserializeOwned>(dtd: &VmClient, method: &str) -> Result<T, RpcError> {
-    tokio::time::timeout(DTD_ASK_DEADLINE, dtd.call::<T>(method, json!({}))).await.unwrap_or(Err(RpcError::Timeout))
+async fn dtd_call<T: serde::de::DeserializeOwned>(
+    dtd: &VmClient,
+    method: &str,
+) -> Result<T, RpcError> {
+    tokio::time::timeout(DTD_ASK_DEADLINE, dtd.call::<T>(method, json!({})))
+        .await
+        .unwrap_or(Err(RpcError::Timeout))
 }
 
 /// DTDs answer differently by owner: a `flutter run` DTD lists apps via `ConnectedApp.getVmServices`, while VS Code's
@@ -224,7 +265,11 @@ pub async fn discover_vm_uris(dtd: &VmClient) -> Vec<String> {
     };
     if let Ok(r) = apps {
         for i in r.infos {
-            if let Some(u) = i.exposed_uri.filter(|u| !u.is_empty()).or(i.uri.filter(|u| !u.is_empty())) {
+            if let Some(u) = i
+                .exposed_uri
+                .filter(|u| !u.is_empty())
+                .or(i.uri.filter(|u| !u.is_empty()))
+            {
                 push(u);
             }
         }
@@ -267,12 +312,28 @@ pub enum Failure {
 }
 
 impl Backoff {
-    pub fn new(base: Duration, max_delay: Duration, give_up_after: u32, dormant_retry: Duration) -> Backoff {
-        Backoff { base, max_delay, give_up_after, dormant_retry, state: HashMap::new() }
+    pub fn new(
+        base: Duration,
+        max_delay: Duration,
+        give_up_after: u32,
+        dormant_retry: Duration,
+    ) -> Backoff {
+        Backoff {
+            base,
+            max_delay,
+            give_up_after,
+            dormant_retry,
+            state: HashMap::new(),
+        }
     }
 
     pub fn standard() -> Backoff {
-        Backoff::new(Duration::from_secs(2), Duration::from_secs(60), 6, Duration::from_secs(600))
+        Backoff::new(
+            Duration::from_secs(2),
+            Duration::from_secs(60),
+            6,
+            Duration::from_secs(600),
+        )
     }
 
     pub fn should_try(&self, key: &str, now: Instant) -> bool {
@@ -280,13 +341,18 @@ impl Backoff {
     }
 
     pub fn record_failure(&mut self, key: &str, now: Instant) -> Failure {
-        let e = self.state.entry(key.to_string()).or_insert(Entry { failures: 0, next_try: now });
+        let e = self.state.entry(key.to_string()).or_insert(Entry {
+            failures: 0,
+            next_try: now,
+        });
         e.failures += 1;
         let dormant = e.failures > self.give_up_after;
         let delay = if dormant {
             self.dormant_retry
         } else {
-            self.base.saturating_mul(1u32 << (e.failures - 1).min(20)).min(self.max_delay)
+            self.base
+                .saturating_mul(1u32 << (e.failures - 1).min(20))
+                .min(self.max_delay)
         };
         e.next_try = now + delay;
         match e.failures {
@@ -314,7 +380,10 @@ mod tests {
     use super::*;
 
     fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
@@ -325,11 +394,29 @@ mod tests {
 
     #[test]
     fn dtd_dir_per_os() {
-        assert_eq!(default_dart_dtd_dir(&env(&[("HOME", "/Users/a")]), Os::MacOs), PathBuf::from("/Users/a/Library/Application Support/Dart/dtd"));
-        assert_eq!(default_dart_dtd_dir(&env(&[("HOME", "/h"), ("XDG_DATA_HOME", "/xdg")]), Os::Linux), PathBuf::from("/xdg/Dart/dtd"));
-        assert_eq!(default_dart_dtd_dir(&env(&[("HOME", "/h")]), Os::Linux), PathBuf::from("/h/.local/share/Dart/dtd"));
-        assert_eq!(default_dart_dtd_dir(&env(&[("LOCALAPPDATA", "C:\\L")]), Os::Windows), PathBuf::from("C:\\L\\Dart\\dtd"));
-        assert_eq!(default_dart_dtd_dir(&env(&[("USERPROFILE", "C:\\U")]), Os::Windows), PathBuf::from("C:\\U\\AppData\\Local\\Dart\\dtd"));
+        assert_eq!(
+            default_dart_dtd_dir(&env(&[("HOME", "/Users/a")]), Os::MacOs),
+            PathBuf::from("/Users/a/Library/Application Support/Dart/dtd")
+        );
+        assert_eq!(
+            default_dart_dtd_dir(
+                &env(&[("HOME", "/h"), ("XDG_DATA_HOME", "/xdg")]),
+                Os::Linux
+            ),
+            PathBuf::from("/xdg/Dart/dtd")
+        );
+        assert_eq!(
+            default_dart_dtd_dir(&env(&[("HOME", "/h")]), Os::Linux),
+            PathBuf::from("/h/.local/share/Dart/dtd")
+        );
+        assert_eq!(
+            default_dart_dtd_dir(&env(&[("LOCALAPPDATA", "C:\\L")]), Os::Windows),
+            PathBuf::from("C:\\L\\Dart\\dtd")
+        );
+        assert_eq!(
+            default_dart_dtd_dir(&env(&[("USERPROFILE", "C:\\U")]), Os::Windows),
+            PathBuf::from("C:\\U\\AppData\\Local\\Dart\\dtd")
+        );
     }
 
     #[test]
@@ -340,26 +427,60 @@ mod tests {
         std::fs::create_dir_all(&modern).unwrap();
         std::fs::create_dir_all(legacy.join("nested")).unwrap();
         std::fs::write(modern.join("b.json"), r#"{"wsUri":"ws://127.0.0.1:2/b="}"#).unwrap();
-        std::fs::write(modern.join("a.json"), r#"{"uri":"ws://127.0.0.1:1/a=","dtdUri":"ws://127.0.0.1:1/a="}"#).unwrap();
+        std::fs::write(
+            modern.join("a.json"),
+            r#"{"uri":"ws://127.0.0.1:1/a=","dtdUri":"ws://127.0.0.1:1/a="}"#,
+        )
+        .unwrap();
         std::fs::write(modern.join("bad.json"), "not json").unwrap();
-        std::fs::write(modern.join("http.json"), r#"{"wsUri":"http://127.0.0.1:3/"}"#).unwrap();
+        std::fs::write(
+            modern.join("http.json"),
+            r#"{"wsUri":"http://127.0.0.1:3/"}"#,
+        )
+        .unwrap();
         std::fs::write(modern.join("num.json"), r#"{"wsUri":5}"#).unwrap();
-        std::fs::write(legacy.join("dtd.json"), r#"{"wsUri":"ws://127.0.0.1:4/d="}"#).unwrap();
-        std::fs::write(legacy.join("other.json"), r#"{"wsUri":"ws://127.0.0.1:5/o="}"#).unwrap();
-        std::fs::write(legacy.join("nested").join("dtd.json"), r#"{"wsUri":"ws://127.0.0.1:6/n="}"#).unwrap();
+        std::fs::write(
+            legacy.join("dtd.json"),
+            r#"{"wsUri":"ws://127.0.0.1:4/d="}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            legacy.join("other.json"),
+            r#"{"wsUri":"ws://127.0.0.1:5/o="}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            legacy.join("nested").join("dtd.json"),
+            r#"{"wsUri":"ws://127.0.0.1:6/n="}"#,
+        )
+        .unwrap();
         let got = discover_dtd_uris(Some("ws://127.0.0.1:9/env="), Some(&modern), Some(&legacy));
-        assert_eq!(got, ["ws://127.0.0.1:9/env=", "ws://127.0.0.1:1/a=", "ws://127.0.0.1:2/b=", "ws://127.0.0.1:4/d="]);
+        assert_eq!(
+            got,
+            [
+                "ws://127.0.0.1:9/env=",
+                "ws://127.0.0.1:1/a=",
+                "ws://127.0.0.1:2/b=",
+                "ws://127.0.0.1:4/d="
+            ]
+        );
     }
 
     #[test]
     fn missing_dirs_and_non_ws_env_yield_nothing() {
-        assert!(discover_dtd_uris(Some("http://x"), Some(Path::new("/nonexistent-dnm")), None).is_empty());
+        assert!(
+            discover_dtd_uris(Some("http://x"), Some(Path::new("/nonexistent-dnm")), None)
+                .is_empty()
+        );
     }
 
     #[test]
     fn picks_first_valid_vm_uri_field() {
         let s = json!({"vmServiceUri": "", "vmServiceWsUri": "ftp://x", "uri": "http://127.0.0.1:1/a="});
-        assert_eq!(pick_vm_uri_field(&s).as_deref(), Some("http://127.0.0.1:1/a="));
+        assert_eq!(
+            pick_vm_uri_field(&s).as_deref(),
+            Some("http://127.0.0.1:1/a=")
+        );
         assert_eq!(pick_vm_uri_field(&json!({"uri": "nope"})), None);
     }
 
@@ -369,7 +490,10 @@ mod tests {
         assert_eq!(parse_http_200_body(ok).as_deref(), Some("hello"));
         let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nhel\r\n2\r\nlo\r\n0\r\n\r\n";
         assert_eq!(parse_http_200_body(chunked).as_deref(), Some("hello"));
-        assert_eq!(parse_http_200_body(b"HTTP/1.1 404 Not Found\r\n\r\nx"), None);
+        assert_eq!(
+            parse_http_200_body(b"HTTP/1.1 404 Not Found\r\n\r\nx"),
+            None
+        );
     }
 
     async fn http_server(body: &'static str, status: &'static str) -> u16 {
@@ -379,7 +503,10 @@ mod tests {
             while let Ok((mut s, _)) = l.accept().await {
                 let mut buf = [0u8; 1024];
                 let _ = s.read(&mut buf).await;
-                let resp = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
                 let _ = s.write_all(resp.as_bytes()).await;
             }
         });
@@ -396,12 +523,19 @@ mod tests {
             let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             l.local_addr().unwrap().port()
         };
-        let got = probe_devtools_dtd_uris("127.0.0.1", [good, good, non_ws, missing, malformed, dead]).await;
+        let got =
+            probe_devtools_dtd_uris("127.0.0.1", [good, good, non_ws, missing, malformed, dead])
+                .await;
         assert_eq!(got, ["ws://127.0.0.1:7/tok="]);
     }
 
     fn b() -> Backoff {
-        Backoff::new(Duration::from_secs(2), Duration::from_secs(10), 3, Duration::from_secs(600))
+        Backoff::new(
+            Duration::from_secs(2),
+            Duration::from_secs(10),
+            3,
+            Duration::from_secs(600),
+        )
     }
 
     #[test]
@@ -425,7 +559,12 @@ mod tests {
 
     #[test]
     fn backoff_delay_is_capped_below_dormancy() {
-        let mut b = Backoff::new(Duration::from_secs(4), Duration::from_secs(10), 10, Duration::from_secs(600));
+        let mut b = Backoff::new(
+            Duration::from_secs(4),
+            Duration::from_secs(10),
+            10,
+            Duration::from_secs(600),
+        );
         let t0 = Instant::now();
         for _ in 0..4 {
             b.record_failure("k", t0);

@@ -2,7 +2,7 @@
 use dnm::manager::{Config, DiscoveryConfig, Manager};
 use dnm::store::{RequestFilter, RequestRecord, SessionRecord, Store};
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -65,7 +65,12 @@ struct FakeVm {
 }
 
 fn flutter_iso(id: &str) -> Iso {
-    Iso { id: id.into(), name: "main".into(), root_lib: Some("package:merx/main.dart".into()), rpcs: vec![GET_PROFILE.into(), ENABLE.into()] }
+    Iso {
+        id: id.into(),
+        name: "main".into(),
+        root_lib: Some("package:merx/main.dart".into()),
+        rpcs: vec![GET_PROFILE.into(), ENABLE.into()],
+    }
 }
 
 impl FakeVm {
@@ -76,7 +81,10 @@ impl FakeVm {
     async fn start_with(isolates: Vec<Iso>) -> FakeVm {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
-        let state = Arc::new(Mutex::new(State { isolates, ..Default::default() }));
+        let state = Arc::new(Mutex::new(State {
+            isolates,
+            ..Default::default()
+        }));
         let (close_tx, _) = broadcast::channel(4);
         let (ev_tx, _) = broadcast::channel(16);
         let (st, ctx, etx) = (state.clone(), close_tx.clone(), ev_tx.clone());
@@ -85,7 +93,12 @@ impl FakeVm {
                 tokio::spawn(serve(s, st.clone(), ctx.subscribe(), etx.subscribe()));
             }
         });
-        FakeVm { port, state, close_tx, ev_tx }
+        FakeVm {
+            port,
+            state,
+            close_tx,
+            ev_tx,
+        }
     }
 
     /// The console http uri a user would paste.
@@ -155,8 +168,15 @@ fn req_json(iso: &str, r: &Req) -> Value {
     v
 }
 
-async fn serve(sock: tokio::net::TcpStream, st: Arc<Mutex<State>>, mut close: broadcast::Receiver<()>, mut events: broadcast::Receiver<String>) {
-    let Ok(ws) = accept_async(sock).await else { return };
+async fn serve(
+    sock: tokio::net::TcpStream,
+    st: Arc<Mutex<State>>,
+    mut close: broadcast::Receiver<()>,
+    mut events: broadcast::Receiver<String>,
+) {
+    let Ok(ws) = accept_async(sock).await else {
+        return;
+    };
     {
         let mut s = st.lock().unwrap();
         s.connections += 1;
@@ -203,12 +223,20 @@ async fn answer(st: &Arc<Mutex<State>>, method: &str, p: &Value) -> Result<Value
     match method {
         "getVM" => {
             let s = st.lock().unwrap();
-            Ok(json!({"type": "VM", "isolates": s.isolates.iter().map(|i| json!({"id": i.id, "name": i.name})).collect::<Vec<_>>()}))
+            Ok(
+                json!({"type": "VM", "isolates": s.isolates.iter().map(|i| json!({"id": i.id, "name": i.name})).collect::<Vec<_>>()}),
+            )
         }
         "getIsolate" => {
             let s = st.lock().unwrap();
-            match s.isolates.iter().find(|i| i.id == iso && !s.collected.contains(&i.id)) {
-                Some(i) => Ok(json!({"type": "Isolate", "id": i.id, "rootLib": i.root_lib.as_ref().map(|u| json!({"uri": u})), "extensionRPCs": i.rpcs})),
+            match s
+                .isolates
+                .iter()
+                .find(|i| i.id == iso && !s.collected.contains(&i.id))
+            {
+                Some(i) => Ok(
+                    json!({"type": "Isolate", "id": i.id, "rootLib": i.root_lib.as_ref().map(|u| json!({"uri": u})), "extensionRPCs": i.rpcs}),
+                ),
                 None => Ok(json!({"type": "Sentinel", "kind": "Collected"})),
             }
         }
@@ -232,9 +260,19 @@ async fn answer(st: &Arc<Mutex<State>>, method: &str, p: &Value) -> Result<Value
             if s.fail_profile_isolates.contains(&iso) {
                 return Err("isolate gone".into());
             }
-            let since = p["updatedSince"].as_i64().filter(|_| !s.return_all).unwrap_or(0);
+            let since = p["updatedSince"]
+                .as_i64()
+                .filter(|_| !s.return_all)
+                .unwrap_or(0);
             let ts = s.ts_override.unwrap_or(s.clock);
-            let list: Vec<Value> = s.reqs.get(&iso).into_iter().flatten().filter(|r| r.updated >= since).map(|r| req_json(&iso, r)).collect();
+            let list: Vec<Value> = s
+                .reqs
+                .get(&iso)
+                .into_iter()
+                .flatten()
+                .filter(|r| r.updated >= since)
+                .map(|r| req_json(&iso, r))
+                .collect();
             Ok(json!({"type": "HttpProfile", "timestamp": ts, "requests": list}))
         }
         "ext.dart.io.getHttpProfileRequest" => {
@@ -244,7 +282,14 @@ async fn answer(st: &Arc<Mutex<State>>, method: &str, p: &Value) -> Result<Value
             if s.fail_fetch.contains(&rid) {
                 return Err("no such request".into());
             }
-            let r = s.reqs.get(&iso).into_iter().flatten().find(|r| r.id == rid).cloned().ok_or("unknown request")?;
+            let r = s
+                .reqs
+                .get(&iso)
+                .into_iter()
+                .flatten()
+                .find(|r| r.id == rid)
+                .cloned()
+                .ok_or("unknown request")?;
             let mut v = req_json(&iso, &r);
             v["requestBody"] = json!(r.req_body);
             v["responseBody"] = json!(r.resp_body);
@@ -279,20 +324,33 @@ impl FakeDtd {
             while let Ok((s, _)) = l.accept().await {
                 let uris = uris.clone();
                 tokio::spawn(async move {
-                    let Ok(ws) = accept_async(s).await else { return };
+                    let Ok(ws) = accept_async(s).await else {
+                        return;
+                    };
                     let (mut sink, mut stream) = ws.split();
                     while let Some(Ok(Message::Text(t))) = stream.next().await {
                         let m: Value = serde_json::from_str(t.as_str()).unwrap();
                         let id = m["id"].clone();
                         let reply = match m["method"].as_str().unwrap_or("") {
                             "ConnectedApp.getVmServices" => {
-                                let infos: Vec<Value> = uris.lock().unwrap().iter().map(|u| json!({"uri": u, "exposedUri": null})).collect();
+                                let infos: Vec<Value> = uris
+                                    .lock()
+                                    .unwrap()
+                                    .iter()
+                                    .map(|u| json!({"uri": u, "exposedUri": null}))
+                                    .collect();
                                 json!({"jsonrpc": "2.0", "id": id, "result": {"type": "VmServicesResponse", "vmServicesInfos": infos}})
                             }
-                            "Editor.getDebugSessions" => json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "no editor"}}),
+                            "Editor.getDebugSessions" => {
+                                json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "no editor"}})
+                            }
                             _ => json!({"jsonrpc": "2.0", "id": id, "result": {"type": "Success"}}),
                         };
-                        if sink.send(Message::Text(reply.to_string().into())).await.is_err() {
+                        if sink
+                            .send(Message::Text(reply.to_string().into()))
+                            .await
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -330,12 +388,17 @@ struct Env {
 
 fn env() -> Env {
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(Store::open(&dir.path().join("network.sqlite"), dir.path(), &[9u8; 32]).unwrap());
+    let store =
+        Arc::new(Store::open(&dir.path().join("network.sqlite"), dir.path(), &[9u8; 32]).unwrap());
     Env { _dir: dir, store }
 }
 
 fn cfg() -> Config {
-    Config { poll_interval: None, rpc_timeout: Duration::from_secs(3), ..Config::default() }
+    Config {
+        poll_interval: None,
+        rpc_timeout: Duration::from_secs(3),
+        ..Config::default()
+    }
 }
 
 fn mgr(e: &Env) -> Manager {
@@ -343,11 +406,18 @@ fn mgr(e: &Env) -> Manager {
 }
 
 fn rows(e: &Env, vm: &str) -> Vec<RequestRecord> {
-    e.store.list_requests(vm, &RequestFilter::default(), 100, 0).unwrap()
+    e.store
+        .list_requests(vm, &RequestFilter::default(), 100, 0)
+        .unwrap()
 }
 
 fn row(e: &Env, vm: &str, id: &str) -> RequestRecord {
-    e.store.find_by_request_id(vm, id).unwrap().into_iter().next().unwrap_or_else(|| panic!("no row {id}"))
+    e.store
+        .find_by_request_id(vm, id)
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("no row {id}"))
 }
 
 async fn eventually(what: &str, mut cond: impl FnMut() -> bool) {
@@ -373,7 +443,10 @@ async fn attach_returns_session_context_and_enables_logging() {
     let (e, vm) = (env(), FakeVm::start().await);
     let m = mgr(&e);
     let r = m.attach_vm(&vm.uri()).await;
-    assert_eq!(r, json!({"vmUri": vm.canon(), "state": "live", "appName": "merx", "httpProfileAvailable": true}));
+    assert_eq!(
+        r,
+        json!({"vmUri": vm.canon(), "state": "live", "appName": "merx", "httpProfileAvailable": true})
+    );
     assert_eq!(vm.with(|s| s.enabled.clone()), ["isolates/1"]);
     assert!(vm.calls("streamListen") >= 1);
     let rec = e.store.get_session(&vm.canon()).unwrap().unwrap();
@@ -414,11 +487,20 @@ async fn app_name_comes_from_first_isolate_with_a_package_root_lib() {
 async fn flutter_app_is_detected_from_ext_flutter_version() {
     let mut flutter = flutter_iso("isolates/1");
     flutter.rpcs.push("ext.flutter.version".into());
-    let (e, with_flutter, plain) = (env(), FakeVm::start_with(vec![flutter]).await, FakeVm::start().await);
+    let (e, with_flutter, plain) = (
+        env(),
+        FakeVm::start_with(vec![flutter]).await,
+        FakeVm::start().await,
+    );
     let m = mgr(&e);
     attach(&m, &with_flutter).await;
     attach(&m, &plain).await;
-    assert!(m.session_info(&with_flutter.canon()).await.unwrap().is_flutter_app);
+    assert!(
+        m.session_info(&with_flutter.canon())
+            .await
+            .unwrap()
+            .is_flutter_app
+    );
     assert!(!m.session_info(&plain.canon()).await.unwrap().is_flutter_app);
 }
 
@@ -444,14 +526,20 @@ async fn attach_to_dead_port_is_attach_failed_and_leaves_no_session() {
     let uri = format!("http://127.0.0.1:{port}/abc=/");
     let canon = format!("ws://127.0.0.1:{port}/abc=/ws");
     let r = mgr(&e).attach_vm(&uri).await;
-    assert_eq!(r, json!({"error": {"code": "attach_failed", "message": "Attach failed", "vmUri": canon}}));
+    assert_eq!(
+        r,
+        json!({"error": {"code": "attach_failed", "message": "Attach failed", "vmUri": canon}})
+    );
     assert!(e.store.get_session(&canon).unwrap().is_none());
 }
 
 #[tokio::test]
 async fn attach_with_unsupported_scheme_echoes_the_raw_uri() {
     let r = mgr(&env()).attach_vm("ftp://127.0.0.1/x").await;
-    assert_eq!(r, json!({"error": {"code": "attach_failed", "message": "Attach failed", "vmUri": "ftp://127.0.0.1/x"}}));
+    assert_eq!(
+        r,
+        json!({"error": {"code": "attach_failed", "message": "Attach failed", "vmUri": "ftp://127.0.0.1/x"}})
+    );
 }
 
 #[tokio::test]
@@ -467,7 +555,10 @@ async fn attach_after_socket_closed_reconnects_and_goes_live_again() {
     let m = mgr(&e);
     attach(&m, &vm).await;
     vm.close_connections();
-    eventually("history", || e.store.get_session(&vm.canon()).unwrap().unwrap().state == "history").await;
+    eventually("history", || {
+        e.store.get_session(&vm.canon()).unwrap().unwrap().state == "history"
+    })
+    .await;
     let r = m.attach_vm(&vm.uri()).await;
     assert_eq!(r["state"], "live");
     assert_eq!(vm.with(|s| s.total_connections), 2);
@@ -482,15 +573,34 @@ async fn attach_polls_once_and_stores_headers_and_bodies_as_bytes() {
     vm.add_request("isolates/1", "a", 100, true, &body);
     attach(&mgr(&e), &vm).await;
     let r = row(&e, &vm.canon(), "a");
-    assert_eq!((r.method.as_str(), r.uri.as_str(), r.status_code, r.end_time), ("GET", "https://example.com/a", Some(200), Some(160)));
+    assert_eq!(
+        (r.method.as_str(), r.uri.as_str(), r.status_code, r.end_time),
+        ("GET", "https://example.com/a", Some(200), Some(160))
+    );
     assert_eq!(r.reason_phrase.as_deref(), Some("OK"));
     assert!(!r.body_unavailable);
-    assert_eq!(e.store.read_bytes(r.response_body_path.as_deref().unwrap()).unwrap(), body);
-    assert_eq!(e.store.read_bytes(r.request_body_path.as_deref().unwrap()).unwrap(), b"REQ");
+    assert_eq!(
+        e.store
+            .read_bytes(r.response_body_path.as_deref().unwrap())
+            .unwrap(),
+        body
+    );
+    assert_eq!(
+        e.store
+            .read_bytes(r.request_body_path.as_deref().unwrap())
+            .unwrap(),
+        b"REQ"
+    );
     assert_eq!(r.response_body_size, 256);
     let h = e.store.read_headers(&r.headers_path);
-    assert_eq!(h.request_headers, [("x-req".to_string(), "1, 2".to_string())]);
-    assert_eq!(h.response_headers, [("content-type".to_string(), "application/json".to_string())]);
+    assert_eq!(
+        h.request_headers,
+        [("x-req".to_string(), "1, 2".to_string())]
+    );
+    assert_eq!(
+        h.response_headers,
+        [("content-type".to_string(), "application/json".to_string())]
+    );
 }
 
 #[tokio::test]
@@ -501,7 +611,12 @@ async fn large_body_survives_a_poll_intact() {
     attach(&mgr(&e), &vm).await;
     let r = row(&e, &vm.canon(), "big");
     assert_eq!(r.response_body_size, 3_000_000);
-    assert_eq!(e.store.read_bytes(r.response_body_path.as_deref().unwrap()).unwrap(), body);
+    assert_eq!(
+        e.store
+            .read_bytes(r.response_body_path.as_deref().unwrap())
+            .unwrap(),
+        body
+    );
 }
 
 #[tokio::test]
@@ -514,7 +629,10 @@ async fn same_request_id_with_different_start_time_makes_two_rows() {
     vm.with(|s| s.reqs.clear());
     vm.add_request("isolates/1", "a", 200, true, b"two");
     m.poll_now(&vm.uri()).await;
-    assert_eq!(e.store.find_by_request_id(&vm.canon(), "a").unwrap().len(), 2);
+    assert_eq!(
+        e.store.find_by_request_id(&vm.canon(), "a").unwrap().len(),
+        2
+    );
 }
 
 #[tokio::test]
@@ -553,7 +671,12 @@ async fn in_flight_request_is_refetched_every_poll_then_once_more_on_completion(
     m.poll_now(&vm.uri()).await;
     assert_eq!(vm.fetches("a"), 4);
     let r = row(&e, &vm.canon(), "a");
-    assert_eq!(e.store.read_bytes(r.response_body_path.as_deref().unwrap()).unwrap(), b"whole");
+    assert_eq!(
+        e.store
+            .read_bytes(r.response_body_path.as_deref().unwrap())
+            .unwrap(),
+        b"whole"
+    );
 }
 
 #[tokio::test]
@@ -577,7 +700,12 @@ async fn failed_body_fetch_is_flagged_keeps_the_stored_body_and_is_retried() {
     assert_eq!(mid.end_time, Some(160));
     assert_eq!(mid.response_body_path, before.response_body_path);
     assert_eq!(mid.response_body_size, before.response_body_size);
-    assert_eq!(e.store.read_bytes(mid.response_body_path.as_deref().unwrap()).unwrap(), b"early");
+    assert_eq!(
+        e.store
+            .read_bytes(mid.response_body_path.as_deref().unwrap())
+            .unwrap(),
+        b"early"
+    );
 
     m.poll_now(&vm.uri()).await;
     assert!(row(&e, &vm.canon(), "a").body_unavailable);
@@ -585,7 +713,12 @@ async fn failed_body_fetch_is_flagged_keeps_the_stored_body_and_is_retried() {
     m.poll_now(&vm.uri()).await;
     let done = row(&e, &vm.canon(), "a");
     assert!(!done.body_unavailable);
-    assert_eq!(e.store.read_bytes(done.response_body_path.as_deref().unwrap()).unwrap(), b"final");
+    assert_eq!(
+        e.store
+            .read_bytes(done.response_body_path.as_deref().unwrap())
+            .unwrap(),
+        b"final"
+    );
 }
 
 #[tokio::test]
@@ -612,7 +745,11 @@ async fn profile_is_cleared_only_when_nothing_is_in_flight_or_pending_retry() {
     vm.complete("open", b"x");
     vm.with(|s| s.fail_fetch.insert("open".into()));
     m.poll_now(&vm.uri()).await;
-    assert_eq!(vm.with(|s| s.cleared), 0, "a pending body retry blocks the clear");
+    assert_eq!(
+        vm.with(|s| s.cleared),
+        0,
+        "a pending body retry blocks the clear"
+    );
 
     vm.with(|s| s.fail_fetch.clear());
     m.poll_now(&vm.uri()).await;
@@ -624,7 +761,13 @@ async fn a_request_that_never_finishes_stops_blocking_the_clear_after_the_timeou
     let (e, vm) = (env(), FakeVm::start().await);
     vm.with(|s| s.ignore_clear = true);
     vm.add_request("isolates/1", "hung", 1, false, b"");
-    let m = Manager::with_config(e.store.clone(), Config { in_flight_timeout: Duration::from_millis(150), ..cfg() });
+    let m = Manager::with_config(
+        e.store.clone(),
+        Config {
+            in_flight_timeout: Duration::from_millis(150),
+            ..cfg()
+        },
+    );
     attach(&m, &vm).await;
     assert_eq!(vm.with(|s| s.cleared), 0);
     tokio::time::sleep(Duration::from_millis(250)).await;
@@ -649,7 +792,11 @@ async fn incremental_poll_sends_updated_since_and_restarts_when_the_clock_steps_
     vm.with(|s| s.ts_override = Some(-5));
     m.poll_now(&vm.uri()).await;
     let since = vm.with(|s| s.profile_since.clone());
-    assert_eq!(since.len(), 4, "the step-back triggers a second, unfiltered call");
+    assert_eq!(
+        since.len(),
+        4,
+        "the step-back triggers a second, unfiltered call"
+    );
     assert_eq!(since[3], None);
 }
 
@@ -670,12 +817,21 @@ async fn failed_request_with_error_counts_as_finished() {
 #[tokio::test]
 async fn slow_profile_times_out_without_dropping_the_live_session() {
     let (e, vm) = (env(), FakeVm::start().await);
-    let m = Manager::with_config(e.store.clone(), Config { rpc_timeout: Duration::from_millis(200), ..cfg() });
+    let m = Manager::with_config(
+        e.store.clone(),
+        Config {
+            rpc_timeout: Duration::from_millis(200),
+            ..cfg()
+        },
+    );
     attach(&m, &vm).await;
     vm.with(|s| s.delay_profile = Duration::from_millis(800));
     vm.add_request("isolates/1", "a", 1, true, b"x");
     m.poll_now(&vm.uri()).await;
-    assert_eq!(e.store.get_session(&vm.canon()).unwrap().unwrap().state, "live");
+    assert_eq!(
+        e.store.get_session(&vm.canon()).unwrap().unwrap().state,
+        "live"
+    );
     assert!(rows(&e, &vm.canon()).is_empty());
     vm.with(|s| s.delay_profile = Duration::ZERO);
     m.poll_now(&vm.uri()).await;
@@ -684,13 +840,22 @@ async fn slow_profile_times_out_without_dropping_the_live_session() {
 
 #[tokio::test]
 async fn an_isolate_that_fails_does_not_drop_the_session_or_its_siblings() {
-    let (e, vm) = (env(), FakeVm::start_with(vec![flutter_iso("isolates/1"), flutter_iso("isolates/2")]).await);
+    let (e, vm) = (
+        env(),
+        FakeVm::start_with(vec![flutter_iso("isolates/1"), flutter_iso("isolates/2")]).await,
+    );
     vm.with(|s| s.fail_profile_isolates.insert("isolates/1".into()));
     vm.add_request("isolates/1", "lost", 1, true, b"x");
     vm.add_request("isolates/2", "kept", 2, true, b"y");
     attach(&mgr(&e), &vm).await;
-    assert_eq!(e.store.get_session(&vm.canon()).unwrap().unwrap().state, "live");
-    let ids: Vec<String> = rows(&e, &vm.canon()).into_iter().map(|r| r.request_id).collect();
+    assert_eq!(
+        e.store.get_session(&vm.canon()).unwrap().unwrap().state,
+        "live"
+    );
+    let ids: Vec<String> = rows(&e, &vm.canon())
+        .into_iter()
+        .map(|r| r.request_id)
+        .collect();
     assert_eq!(ids, ["kept"]);
 }
 
@@ -712,7 +877,10 @@ async fn socket_close_moves_the_session_to_history_and_keeps_its_requests() {
     vm.add_request("isolates/1", "a", 1, true, b"x");
     attach(&mgr(&e), &vm).await;
     vm.close_connections();
-    eventually("history", || e.store.get_session(&vm.canon()).unwrap().unwrap().state == "history").await;
+    eventually("history", || {
+        e.store.get_session(&vm.canon()).unwrap().unwrap().state == "history"
+    })
+    .await;
     let rec = e.store.get_session(&vm.canon()).unwrap().unwrap();
     assert_eq!(rec.disconnect_reason.as_deref(), Some("socket closed"));
     assert!(rec.disconnected_at.is_some());
@@ -728,8 +896,14 @@ async fn closing_one_vm_leaves_the_other_live_and_traffic_stays_separate() {
     attach(&m, &a).await;
     attach(&m, &b).await;
     a.close_connections();
-    eventually("a history", || e.store.get_session(&a.canon()).unwrap().unwrap().state == "history").await;
-    assert_eq!(e.store.get_session(&b.canon()).unwrap().unwrap().state, "live");
+    eventually("a history", || {
+        e.store.get_session(&a.canon()).unwrap().unwrap().state == "history"
+    })
+    .await;
+    assert_eq!(
+        e.store.get_session(&b.canon()).unwrap().unwrap().state,
+        "live"
+    );
     assert_eq!(rows(&e, &a.canon())[0].request_id, "a");
     assert_eq!(rows(&e, &b.canon())[0].request_id, "b");
 }
@@ -737,7 +911,13 @@ async fn closing_one_vm_leaves_the_other_live_and_traffic_stays_separate() {
 #[tokio::test]
 async fn detach_stops_polling_and_closes_the_socket_without_marking_history() {
     let (e, vm) = (env(), FakeVm::start().await);
-    let m = Manager::with_config(e.store.clone(), Config { poll_interval: Some(Duration::from_millis(40)), ..cfg() });
+    let m = Manager::with_config(
+        e.store.clone(),
+        Config {
+            poll_interval: Some(Duration::from_millis(40)),
+            ..cfg()
+        },
+    );
     attach(&m, &vm).await;
     eventually("timer polling", || vm.calls(GET_PROFILE) >= 3).await;
     m.detach(&vm.uri()).await;
@@ -745,17 +925,33 @@ async fn detach_stops_polling_and_closes_the_socket_without_marking_history() {
     let n = vm.calls(GET_PROFILE);
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(vm.calls(GET_PROFILE), n);
-    assert_eq!(e.store.get_session(&vm.canon()).unwrap().unwrap().state, "live");
+    assert_eq!(
+        e.store.get_session(&vm.canon()).unwrap().unwrap().state,
+        "live"
+    );
     assert!(m.session_info(&vm.uri()).await.is_none());
 }
 
 #[tokio::test]
 async fn timer_polls_without_manual_calls() {
     let (e, vm) = (env(), FakeVm::start().await);
-    let m = Manager::with_config(e.store.clone(), Config { poll_interval: Some(Duration::from_millis(40)), ..cfg() });
+    let m = Manager::with_config(
+        e.store.clone(),
+        Config {
+            poll_interval: Some(Duration::from_millis(40)),
+            ..cfg()
+        },
+    );
     attach(&m, &vm).await;
     vm.add_request("isolates/1", "late", 1, true, b"x");
-    eventually("row", || e.store.find_by_request_id(&vm.canon(), "late").unwrap().len() == 1).await;
+    eventually("row", || {
+        e.store
+            .find_by_request_id(&vm.canon(), "late")
+            .unwrap()
+            .len()
+            == 1
+    })
+    .await;
     m.shutdown().await;
 }
 
@@ -771,7 +967,13 @@ async fn poll_enables_logging_on_isolates_that_appeared_after_attach() {
     m.poll_now(&vm.uri()).await;
     assert!(vm.with(|s| s.enabled.contains(&"isolates/2".to_string())));
     assert_eq!(row(&e, &vm.canon(), "n").isolate_id, "isolates/2");
-    assert!(m.session_info(&vm.uri()).await.unwrap().isolate_ids.contains(&"isolates/2".to_string()));
+    assert!(
+        m.session_info(&vm.uri())
+            .await
+            .unwrap()
+            .isolate_ids
+            .contains(&"isolates/2".to_string())
+    );
 }
 
 #[tokio::test]
@@ -781,8 +983,16 @@ async fn isolate_runnable_event_enables_logging_before_any_poll() {
     attach(&m, &vm).await;
     vm.with(|s| s.isolates.push(flutter_iso("isolates/7")));
     vm.push_event(json!({"kind": "IsolateRunnable", "isolate": {"id": "isolates/7"}}));
-    eventually("logging on isolates/7", || vm.with(|s| s.enabled.contains(&"isolates/7".to_string()))).await;
-    eventually("isolate tracked", || futures_util::FutureExt::now_or_never(m.session_info(&vm.uri())).flatten().is_some_and(|i| i.isolate_ids.contains(&"isolates/7".to_string()))).await;
+    eventually("logging on isolates/7", || {
+        vm.with(|s| s.enabled.contains(&"isolates/7".to_string()))
+    })
+    .await;
+    eventually("isolate tracked", || {
+        futures_util::FutureExt::now_or_never(m.session_info(&vm.uri()))
+            .flatten()
+            .is_some_and(|i| i.isolate_ids.contains(&"isolates/7".to_string()))
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -809,7 +1019,10 @@ async fn service_extension_added_event_enables_logging_without_checking_the_isol
     vm.with(|s| s.isolates.push(late));
     let before = vm.calls("getIsolate");
     vm.push_event(json!({"kind": "ServiceExtensionAdded", "isolate": {"id": "isolates/9"}, "extensionRPC": ENABLE}));
-    eventually("logging on isolates/9", || vm.with(|s| s.enabled.contains(&"isolates/9".to_string()))).await;
+    eventually("logging on isolates/9", || {
+        vm.with(|s| s.enabled.contains(&"isolates/9".to_string()))
+    })
+    .await;
     assert_eq!(vm.calls("getIsolate"), before);
 }
 
@@ -833,7 +1046,13 @@ async fn http_profiling_that_becomes_available_after_attach_is_picked_up() {
     vm.with(|s| s.isolates[0].rpcs = vec![GET_PROFILE.into(), ENABLE.into()]);
     vm.add_request("isolates/1", "a", 1, true, b"x");
     m.poll_now(&vm.uri()).await;
-    assert!(e.store.get_session(&vm.canon()).unwrap().unwrap().http_profile_available);
+    assert!(
+        e.store
+            .get_session(&vm.canon())
+            .unwrap()
+            .unwrap()
+            .http_profile_available
+    );
     assert!(m.session_info(&vm.uri()).await.unwrap().logging_enabled);
     assert_eq!(rows(&e, &vm.canon()).len(), 1);
 }
@@ -849,7 +1068,10 @@ async fn collected_isolate_in_poll_is_skipped_quietly() {
         s.collected.insert("isolates/3".into());
     });
     m.poll_now(&vm.uri()).await;
-    assert_eq!(e.store.get_session(&vm.canon()).unwrap().unwrap().state, "live");
+    assert_eq!(
+        e.store.get_session(&vm.canon()).unwrap().unwrap().state,
+        "live"
+    );
     assert!(!vm.with(|s| s.enabled.contains(&"isolates/3".to_string())));
 }
 
@@ -878,7 +1100,10 @@ async fn recover_reattaches_answering_sessions_and_demotes_dead_ones() {
     let m = mgr(&e);
     m.recover_live_sessions().await;
     let alive = e.store.get_session(&vm.canon()).unwrap().unwrap();
-    assert_eq!((alive.state.as_str(), alive.app_name.as_str()), ("live", "merx"));
+    assert_eq!(
+        (alive.state.as_str(), alive.app_name.as_str()),
+        ("live", "merx")
+    );
     assert_eq!(rows(&e, &vm.canon()).len(), 1);
     let gone = e.store.get_session(&dead).unwrap().unwrap();
     assert_eq!(gone.state, "history");
@@ -902,17 +1127,30 @@ async fn recover_leaves_history_sessions_alone() {
         })
         .unwrap();
     mgr(&e).recover_live_sessions().await;
-    let r = e.store.get_session("ws://127.0.0.1:1/x=/ws").unwrap().unwrap();
+    let r = e
+        .store
+        .get_session("ws://127.0.0.1:1/x=/ws")
+        .unwrap()
+        .unwrap();
     assert_eq!(r.disconnect_reason.as_deref(), Some("socket closed"));
 }
 
 // ------------------------------------------------------------------------------------------------ discovery
 
 fn disc_cfg(dtd: &str) -> Config {
-    let env: HashMap<String, String> = [("DTD_URI".to_string(), dtd.to_string()), ("HOME".to_string(), "/nonexistent-dnm-home".to_string())].into();
+    let env: HashMap<String, String> = [
+        ("DTD_URI".to_string(), dtd.to_string()),
+        ("HOME".to_string(), "/nonexistent-dnm-home".to_string()),
+    ]
+    .into();
     Config {
         poll_interval: None,
-        discovery: DiscoveryConfig { env: Some(env), devtools_host: "127.0.0.1".into(), devtools_ports: vec![], tick: Duration::from_millis(40) },
+        discovery: DiscoveryConfig {
+            env: Some(env),
+            devtools_host: "127.0.0.1".into(),
+            devtools_ports: vec![],
+            tick: Duration::from_millis(40),
+        },
         ..cfg()
     }
 }
@@ -923,8 +1161,18 @@ async fn discovery_connects_to_the_dtd_and_attaches_the_vms_it_lists() {
     let dtd = FakeDtd::start(vec![vm.uri()]).await;
     let m = Arc::new(Manager::with_config(e.store.clone(), disc_cfg(&dtd.ws())));
     m.start_discovery();
-    eventually("auto attach", || e.store.get_session(&vm.canon()).ok().flatten().is_some_and(|s| s.state == "live")).await;
-    assert_eq!(e.store.get_session(&vm.canon()).unwrap().unwrap().app_name, "merx");
+    eventually("auto attach", || {
+        e.store
+            .get_session(&vm.canon())
+            .ok()
+            .flatten()
+            .is_some_and(|s| s.state == "live")
+    })
+    .await;
+    assert_eq!(
+        e.store.get_session(&vm.canon()).unwrap().unwrap().app_name,
+        "merx"
+    );
     m.shutdown().await;
 }
 
@@ -937,7 +1185,10 @@ async fn discovery_picks_up_a_vm_the_dtd_lists_later() {
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert!(e.store.get_session(&vm.canon()).unwrap().is_none());
     dtd.vm_uris.lock().unwrap().push(vm.uri());
-    eventually("auto attach", || e.store.get_session(&vm.canon()).ok().flatten().is_some()).await;
+    eventually("auto attach", || {
+        e.store.get_session(&vm.canon()).ok().flatten().is_some()
+    })
+    .await;
     m.shutdown().await;
 }
 
@@ -945,11 +1196,17 @@ async fn discovery_picks_up_a_vm_the_dtd_lists_later() {
 async fn a_dead_dtd_is_not_retried_every_tick() {
     let e = env();
     let (port, attempts) = dead_endpoint().await;
-    let m = Arc::new(Manager::with_config(e.store.clone(), disc_cfg(&format!("ws://127.0.0.1:{port}/dtd="))));
+    let m = Arc::new(Manager::with_config(
+        e.store.clone(),
+        disc_cfg(&format!("ws://127.0.0.1:{port}/dtd=")),
+    ));
     m.start_discovery();
     tokio::time::sleep(Duration::from_millis(900)).await; // ~20 ticks
     let n = *attempts.lock().unwrap();
-    assert!((1..=2).contains(&n), "expected the first try and at most one backed-off retry, got {n}");
+    assert!(
+        (1..=2).contains(&n),
+        "expected the first try and at most one backed-off retry, got {n}"
+    );
     m.shutdown().await;
 }
 
@@ -962,6 +1219,9 @@ async fn a_dead_vm_listed_by_the_dtd_is_not_retried_every_tick() {
     m.start_discovery();
     tokio::time::sleep(Duration::from_millis(900)).await;
     let n = *attempts.lock().unwrap();
-    assert!((1..=2).contains(&n), "expected the first try and at most one backed-off retry, got {n}");
+    assert!(
+        (1..=2).contains(&n),
+        "expected the first try and at most one backed-off retry, got {n}"
+    );
     m.shutdown().await;
 }

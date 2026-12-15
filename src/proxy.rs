@@ -1,12 +1,12 @@
 //! Stdio on one side, the shared daemon on the other; starts the daemon only when none answers.
-use crate::daemon::{current_build_id, read_daemon_info, DaemonInfo};
+use crate::daemon::{DaemonInfo, current_build_id, read_daemon_info};
 use crate::takeover;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
 type Reader = BufReader<OwnedReadHalf>;
 
@@ -18,7 +18,10 @@ enum Hello {
 
 async fn connect(info: &DaemonInfo) -> Option<TcpStream> {
     let c = TcpStream::connect(("127.0.0.1", info.port));
-    tokio::time::timeout(Duration::from_secs(1), c).await.ok()?.ok()
+    tokio::time::timeout(Duration::from_secs(1), c)
+        .await
+        .ok()?
+        .ok()
 }
 
 async fn handshake(sock: TcpStream, info: &DaemonInfo) -> Hello {
@@ -29,7 +32,11 @@ async fn handshake(sock: TcpStream, info: &DaemonInfo) -> Hello {
         return Hello::Refused;
     }
     let mut line = String::new();
-    let read = tokio::time::timeout(Duration::from_secs(5), (&mut reader).take(4096).read_line(&mut line)).await;
+    let read = tokio::time::timeout(
+        Duration::from_secs(5),
+        (&mut reader).take(4096).read_line(&mut line),
+    )
+    .await;
     if !matches!(read, Ok(Ok(n)) if n > 0) {
         return Hello::Refused;
     }
@@ -43,7 +50,9 @@ async fn handshake(sock: TcpStream, info: &DaemonInfo) -> Hello {
 /// A Rust daemon from an older build is replaced; its clients lose the connection.
 async fn replace_daemon(dir: &Path, info: &DaemonInfo) {
     if let Some(mut s) = connect(info).await {
-        let msg = json!({"token": info.token, "shutdown": true, "runtime": crate::daemon::RUNTIME}).to_string() + "\n";
+        let msg = json!({"token": info.token, "shutdown": true, "runtime": crate::daemon::RUNTIME})
+            .to_string()
+            + "\n";
         if s.write_all(msg.as_bytes()).await.is_ok() {
             let mut buf = [0u8; 64];
             let _ = tokio::time::timeout(Duration::from_secs(3), s.read(&mut buf)).await;
@@ -59,7 +68,9 @@ async fn replace_daemon(dir: &Path, info: &DaemonInfo) {
 }
 
 fn spawn_daemon() {
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
     let mut cmd = std::process::Command::new(exe);
     cmd.arg("--daemon")
         .stdin(std::process::Stdio::null())

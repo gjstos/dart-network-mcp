@@ -53,11 +53,8 @@ pub struct Env {
 
 impl Env {
     pub fn new(idle_ms: u64) -> Env {
-        let root = std::env::temp_dir().join(format!(
-            "dnm-t2-{}-{}",
-            std::process::id(),
-            rand_suffix()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("dnm-t2-{}-{}", std::process::id(), rand_suffix()));
         std::fs::create_dir_all(root.join("home")).unwrap();
         std::fs::create_dir_all(root.join("dtd")).unwrap();
         Env {
@@ -98,11 +95,11 @@ impl Env {
     pub fn wait_daemon_json(&self, pid: u32) -> Value {
         let mut out = None;
         wait_until(Duration::from_secs(20), || {
-            if let Some(j) = self.daemon_json() {
-                if j["pid"].as_u64() == Some(pid as u64) {
-                    out = Some(j);
-                    return true;
-                }
+            if let Some(j) = self.daemon_json()
+                && j["pid"].as_u64() == Some(pid as u64)
+            {
+                out = Some(j);
+                return true;
             }
             false
         });
@@ -110,7 +107,10 @@ impl Env {
     }
 
     pub fn key_hex(&self) -> String {
-        std::fs::read_to_string(&self.key_file).unwrap().trim().to_string()
+        std::fs::read_to_string(&self.key_file)
+            .unwrap()
+            .trim()
+            .to_string()
     }
 
     pub fn open_db(&self, key_hex: &str) -> rusqlite::Result<rusqlite::Connection> {
@@ -152,7 +152,9 @@ pub fn open_db(path: &Path, key_hex: &str) -> rusqlite::Result<rusqlite::Connect
     }
     // Força a leitura da primeira página: é aqui que chave errada/sem chave falha.
     c.execute_batch("PRAGMA busy_timeout = 5000;")?;
-    c.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))?;
+    c.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+        r.get::<_, i64>(0)
+    })?;
     Ok(c)
 }
 
@@ -208,7 +210,9 @@ pub struct Mcp {
 impl Mcp {
     pub fn start(env: &Env) -> Mcp {
         let mut c = env.cmd();
-        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        c.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
         let mut child = c.spawn().unwrap();
         let stdin = child.stdin.take();
         let out = child.stdout.take().unwrap();
@@ -220,7 +224,12 @@ impl Mcp {
                 }
             }
         });
-        let mut m = Mcp { child, stdin, rx, next: 1 };
+        let mut m = Mcp {
+            child,
+            stdin,
+            rx,
+            next: 1,
+        };
         m.request(
             "initialize",
             json!({"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"t","version":"0"}}),
@@ -246,11 +255,14 @@ impl Mcp {
         let end = Instant::now() + Duration::from_secs(30);
         loop {
             let left = end.saturating_duration_since(Instant::now());
-            let line = self.rx.recv_timeout(left).expect("proxy não respondeu em 30 s");
-            if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                if v["id"] == json!(id) {
-                    return v;
-                }
+            let line = self
+                .rx
+                .recv_timeout(left)
+                .expect("proxy não respondeu em 30 s");
+            if let Ok(v) = serde_json::from_str::<Value>(&line)
+                && v["id"] == json!(id)
+            {
+                return v;
             }
         }
     }
@@ -327,11 +339,16 @@ impl FakeVm {
         let drop_all = Arc::new(AtomicBool::new(false));
         let d2 = drop_all.clone();
         std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .unwrap();
             rt.block_on(async move {
                 let l = tokio::net::TcpListener::from_std(listener).unwrap();
                 loop {
-                    let Ok((s, _)) = l.accept().await else { continue };
+                    let Ok((s, _)) = l.accept().await else {
+                        continue;
+                    };
                     let d = d2.clone();
                     tokio::spawn(async move { serve(s, d).await });
                 }
@@ -348,7 +365,9 @@ impl FakeVm {
 async fn serve(s: tokio::net::TcpStream, drop_all: Arc<AtomicBool>) {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
-    let Ok(ws) = tokio_tungstenite::accept_async(s).await else { return };
+    let Ok(ws) = tokio_tungstenite::accept_async(s).await else {
+        return;
+    };
     let (mut tx, mut rx) = ws.split();
     let (base, full) = profile_entry();
     let mut tick = tokio::time::interval(Duration::from_millis(100));
@@ -418,7 +437,9 @@ pub fn fresh_schema() -> (Vec<(String, String, String)>, i64) {
         .unwrap()
         .map(|x| x.unwrap())
         .collect();
-    let uv: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    let uv: i64 = db
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
     *g = Some((v.clone(), uv));
     (v, uv)
 }
@@ -448,7 +469,8 @@ pub fn seed_db(env: &Env, key: &str, uv: i64) -> rusqlite::Connection {
     std::fs::set_permissions(&env.data, std::fs::Permissions::from_mode(0o700)).unwrap();
     let c = rusqlite::Connection::open(env.data.join("network.sqlite")).unwrap();
     if !key.is_empty() {
-        c.execute_batch(&format!("PRAGMA key = \"x'{key}'\";")).unwrap();
+        c.execute_batch(&format!("PRAGMA key = \"x'{key}'\";"))
+            .unwrap();
     }
     for (t, _, sql) in fresh_schema().0 {
         if t == "table" {
@@ -460,8 +482,10 @@ pub fn seed_db(env: &Env, key: &str, uv: i64) -> rusqlite::Connection {
             c.execute_batch(&sql).unwrap();
         }
     }
-    c.execute("INSERT INTO retention(days) VALUES (7)", []).unwrap();
-    c.execute_batch(&format!("PRAGMA user_version = {uv};")).unwrap();
+    c.execute("INSERT INTO retention(days) VALUES (7)", [])
+        .unwrap();
+    c.execute_batch(&format!("PRAGMA user_version = {uv};"))
+        .unwrap();
     c
 }
 
@@ -475,11 +499,25 @@ pub fn add_session(c: &rusqlite::Connection, vm: &str, state: &str, disconnected
 }
 
 pub fn blob_path(vm: &str, start: i64, rid: &str, kind: &str) -> String {
-    format!("blob:{}/{}_{}.{}", sha256_hex(vm.as_bytes()), start, sha256_hex(rid.as_bytes()), kind)
+    format!(
+        "blob:{}/{}_{}.{}",
+        sha256_hex(vm.as_bytes()),
+        start,
+        sha256_hex(rid.as_bytes()),
+        kind
+    )
 }
 
 /// Linha de `requests` com os três caminhos dados.
-pub fn add_request(c: &rusqlite::Connection, vm: &str, rid: &str, start: i64, hp: &str, rq: Option<&str>, rs: Option<&str>) {
+pub fn add_request(
+    c: &rusqlite::Connection,
+    vm: &str,
+    rid: &str,
+    start: i64,
+    hp: &str,
+    rq: Option<&str>,
+    rs: Option<&str>,
+) {
     c.execute(
         "INSERT INTO requests(vm_uri,request_id,isolate_id,method,uri,start_time,end_time,status_code,reason_phrase,
             headers_path,request_body_path,response_body_path,request_body_size,response_body_size,body_unavailable,error)
@@ -490,7 +528,11 @@ pub fn add_request(c: &rusqlite::Connection, vm: &str, rid: &str, start: i64, hp
 }
 
 pub fn add_blob(c: &rusqlite::Connection, path: &str, data: &[u8]) {
-    c.execute("INSERT INTO blobs(path,data) VALUES (?1,?2)", rusqlite::params![path, data]).unwrap();
+    c.execute(
+        "INSERT INTO blobs(path,data) VALUES (?1,?2)",
+        rusqlite::params![path, data],
+    )
+    .unwrap();
 }
 
 /// Retrato lógico (todas as linhas de todas as tabelas) para comparar estados.
@@ -501,7 +543,9 @@ pub fn dump_tables(c: &rusqlite::Connection) -> Vec<String> {
         let n = st.column_count();
         let mut rows = st.query([]).unwrap();
         while let Some(r) = rows.next().unwrap() {
-            let cols: Vec<String> = (0..n).map(|i| format!("{:?}", r.get_ref(i).unwrap())).collect();
+            let cols: Vec<String> = (0..n)
+                .map(|i| format!("{:?}", r.get_ref(i).unwrap()))
+                .collect();
             out.push(format!("{t}|{}", cols.join("|")));
         }
     }

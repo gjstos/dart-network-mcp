@@ -36,7 +36,9 @@ fn plaintext_hits(env: &Env) -> Vec<String> {
         if f.starts_with(env.data.join("exports")) {
             continue;
         }
-        let Ok(bytes) = std::fs::read(&f) else { continue };
+        let Ok(bytes) = std::fs::read(&f) else {
+            continue;
+        };
         for n in NEEDLES {
             if contains(&bytes, n.as_bytes()) {
                 hits.push(format!("{} contém {n}", f.display()));
@@ -56,12 +58,21 @@ fn fixture() -> &'static Fixture {
         assert_eq!(a["state"], "live", "attach_vm falhou: {a}");
         assert!(
             wait_until(Duration::from_secs(30), || {
-                m.tool("list_requests", json!({"vmUri": vm.ws_uri}))["total"].as_i64().unwrap_or(0) >= 1
+                m.tool("list_requests", json!({"vmUri": vm.ws_uri}))["total"]
+                    .as_i64()
+                    .unwrap_or(0)
+                    >= 1
             }),
             "tráfego do VM falso não foi capturado"
         );
-        let r = m.tool("get_request", json!({"vmUri": vm.ws_uri, "requestId": "req-1"}));
-        assert_eq!(r["request"]["responseBody"], MARKER.resp_body, "captura sem body: {r}");
+        let r = m.tool(
+            "get_request",
+            json!({"vmUri": vm.ws_uri, "requestId": "req-1"}),
+        );
+        assert_eq!(
+            r["request"]["responseBody"], MARKER.resp_body,
+            "captura sem body: {r}"
+        );
         let har = m.tool("export_har", json!({"vmUri": vm.ws_uri}));
         let dt = m.tool("export_devtools_json", json!({"vmUri": vm.ws_uri}));
         let live_hits = plaintext_hits(&env);
@@ -107,7 +118,9 @@ fn crypto_open_with_wrong_key_fails() {
 fn crypto_open_with_right_key_shows_captured_request() {
     let f = fixture();
     let db = f.env.open_db(&f.key).unwrap();
-    let n: i64 = db.query_row("SELECT count(*) FROM requests", [], |r| r.get(0)).unwrap();
+    let n: i64 = db
+        .query_row("SELECT count(*) FROM requests", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(n, 1);
 }
 
@@ -154,8 +167,15 @@ fn key_missing_with_existing_database_fails_without_creating_key_or_touching_db(
     let err = std::fs::read_to_string(env.root.join("daemon.stdio")).unwrap_or_default()
         + &std::fs::read_to_string(env.data.join("daemon.log")).unwrap_or_default();
     assert!(!err.trim().is_empty(), "erro sem mensagem");
-    assert!(!env.key_file.exists(), "criou chave nova por cima do banco existente");
-    assert_eq!(sha256_hex(&std::fs::read(&db).unwrap()), before, "banco foi alterado");
+    assert!(
+        !env.key_file.exists(),
+        "criou chave nova por cima do banco existente"
+    );
+    assert_eq!(
+        sha256_hex(&std::fs::read(&db).unwrap()),
+        before,
+        "banco foi alterado"
+    );
 }
 
 // ================================================================ (3) permissões
@@ -210,7 +230,10 @@ fn legacy_plaintext_database_becomes_encrypted_preserving_content() {
         add_blob(&c, &rs, b"legacy-plain-marker");
     }
     let header = std::fs::read(env.data.join("network.sqlite")).unwrap();
-    assert!(header.starts_with(b"SQLite format 3\0"), "pré-condição: banco de teste deveria ser texto puro");
+    assert!(
+        header.starts_with(b"SQLite format 3\0"),
+        "pré-condição: banco de teste deveria ser texto puro"
+    );
     let d = start_and_wait_json(&env);
     let ok = wait_until(T20, || {
         std::fs::read(env.data.join("network.sqlite"))
@@ -222,13 +245,23 @@ fn legacy_plaintext_database_becomes_encrypted_preserving_content() {
     let raw = std::fs::read(env.data.join("network.sqlite")).unwrap();
     assert!(!contains(&raw, b"legacy-plain-marker"));
     let db = env.open_db(&key).unwrap();
-    let app: String = db.query_row("SELECT app_name FROM sessions WHERE vm_uri=?1", [VM], |r| r.get(0)).unwrap();
+    let app: String = db
+        .query_row("SELECT app_name FROM sessions WHERE vm_uri=?1", [VM], |r| {
+            r.get(0)
+        })
+        .unwrap();
     assert_eq!(app, "legacyapp");
     let body: Vec<u8> = db
-        .query_row("SELECT data FROM blobs WHERE path=?1", [blob_path(VM, 111, "r1", "response.body")], |r| r.get(0))
+        .query_row(
+            "SELECT data FROM blobs WHERE path=?1",
+            [blob_path(VM, 111, "r1", "response.body")],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(body, b"legacy-plain-marker");
-    let n: i64 = db.query_row("SELECT count(*) FROM requests", [], |r| r.get(0)).unwrap();
+    let n: i64 = db
+        .query_row("SELECT count(*) FROM requests", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(n, 1);
     stop(&env, d);
 }
@@ -259,23 +292,56 @@ fn seed_bodies_scenario() -> BodiesScenario {
     // r1: tudo dentro de bodies/
     std::fs::write(h1.join("r1.headers.json"), H1).unwrap();
     std::fs::write(h1.join("r1.response.body"), B1).unwrap();
-    add_request(&c, VM, "r1", 111, h1.join("r1.headers.json").to_str().unwrap(), None, Some(h1.join("r1.response.body").to_str().unwrap()));
+    add_request(
+        &c,
+        VM,
+        "r1",
+        111,
+        h1.join("r1.headers.json").to_str().unwrap(),
+        None,
+        Some(h1.join("r1.response.body").to_str().unwrap()),
+    );
     // r2: body fora de bodies/ (nunca pode ser apagado)
     let outside = env.root.join("outside");
     std::fs::create_dir_all(&outside).unwrap();
     let outside_file = outside.join("secret.body");
     std::fs::write(&outside_file, b"fora-de-bodies").unwrap();
     std::fs::write(h2.join("r2.headers.json"), b"{}").unwrap();
-    add_request(&c, VM, "r2", 222, h2.join("r2.headers.json").to_str().unwrap(), None, Some(outside_file.to_str().unwrap()));
+    add_request(
+        &c,
+        VM,
+        "r2",
+        222,
+        h2.join("r2.headers.json").to_str().unwrap(),
+        None,
+        Some(outside_file.to_str().unwrap()),
+    );
     // r3: arquivo ausente conta como falha, sem derrubar o daemon
-    add_request(&c, VM, "r3", 333, h3.join("r3.headers.json").to_str().unwrap(), None, None);
+    add_request(
+        &c,
+        VM,
+        "r3",
+        333,
+        h3.join("r3.headers.json").to_str().unwrap(),
+        None,
+        None,
+    );
     // órfão
     std::fs::write(h3.join("orphan.response.body"), b"orfao").unwrap();
-    BodiesScenario { env, key, outside: outside_file, h1, h2 }
+    BodiesScenario {
+        env,
+        key,
+        outside: outside_file,
+        h1,
+        h2,
+    }
 }
 
 fn wait_bodies_migrated(s: &BodiesScenario) {
-    assert!(wait_until(Duration::from_secs(30), || !s.h1.exists()), "diretório migrado de bodies/ não foi apagado");
+    assert!(
+        wait_until(Duration::from_secs(30), || !s.h1.exists()),
+        "diretório migrado de bodies/ não foi apagado"
+    );
 }
 
 #[test]
@@ -287,12 +353,23 @@ fn legacy_body_files_inside_bodies_are_copied_to_blobs_then_deleted() {
     s.env.shutdown();
     let db = s.env.open_db(&s.key).unwrap();
     let get = |p: String| -> Option<Vec<u8>> {
-        db.query_row("SELECT data FROM blobs WHERE path=?1", [p], |r| r.get(0)).ok()
+        db.query_row("SELECT data FROM blobs WHERE path=?1", [p], |r| r.get(0))
+            .ok()
     };
-    assert_eq!(get(blob_path(VM, 111, "r1", "headers.json")).as_deref(), Some(H1));
-    assert_eq!(get(blob_path(VM, 111, "r1", "response.body")).as_deref(), Some(B1));
+    assert_eq!(
+        get(blob_path(VM, 111, "r1", "headers.json")).as_deref(),
+        Some(H1)
+    );
+    assert_eq!(
+        get(blob_path(VM, 111, "r1", "response.body")).as_deref(),
+        Some(B1)
+    );
     let hp: String = db
-        .query_row("SELECT headers_path FROM requests WHERE request_id='r1'", [], |r| r.get(0))
+        .query_row(
+            "SELECT headers_path FROM requests WHERE request_id='r1'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(hp, blob_path(VM, 111, "r1", "headers.json"));
     stop(&s.env, d);
@@ -313,7 +390,10 @@ fn legacy_missing_file_counts_as_failure_without_killing_the_daemon() {
     let s = seed_bodies_scenario();
     let mut d = start_and_wait_json(&s.env);
     wait_bodies_migrated(&s);
-    assert!(d.try_wait().unwrap().is_none(), "daemon caiu com arquivo ausente");
+    assert!(
+        d.try_wait().unwrap().is_none(),
+        "daemon caiu com arquivo ausente"
+    );
     let pid = s.env.daemon_json().unwrap()["pid"].as_i64().unwrap() as i32;
     assert!(pid_alive(pid));
     stop(&s.env, d);
@@ -331,7 +411,10 @@ fn legacy_orphan_files_in_bodies_are_deleted_but_data_dir_siblings_stay() {
     let notes = env.data.join("notes.txt");
     std::fs::write(&notes, b"meu").unwrap();
     let d = start_and_wait_json(&env);
-    assert!(wait_until(Duration::from_secs(30), || !orphan.exists()), "órfão não foi apagado");
+    assert!(
+        wait_until(Duration::from_secs(30), || !orphan.exists()),
+        "órfão não foi apagado"
+    );
     assert!(notes.exists(), "apagou arquivo fora de bodies/");
     stop(&env, d);
 }
@@ -371,9 +454,19 @@ fn assert_unreadable_is_moved(setup: impl FnOnce(&Env) -> Vec<u8>) {
     let original = setup(&env);
     let d = env.spawn_daemon();
     let moved = env.data.join("network.sqlite.unreadable");
-    assert!(wait_until(T20, || moved.exists()), "banco ilegível não foi movido");
-    assert_eq!(std::fs::read(&moved).unwrap(), original, "o original foi alterado");
-    assert!(wait_until(T20, || env.open_db(&key).is_ok()), "banco novo não abre com a chave");
+    assert!(
+        wait_until(T20, || moved.exists()),
+        "banco ilegível não foi movido"
+    );
+    assert_eq!(
+        std::fs::read(&moved).unwrap(),
+        original,
+        "o original foi alterado"
+    );
+    assert!(
+        wait_until(T20, || env.open_db(&key).is_ok()),
+        "banco novo não abre com a chave"
+    );
     env.wait_daemon_json(d.id());
     stop(&env, d);
 }
@@ -400,7 +493,11 @@ fn legacy_database_encrypted_with_another_key_is_moved_to_unreadable() {
 // ================================================================ (5) retenção
 
 fn exports_name(vm: &str, ts_us: i64) -> String {
-    format!("dart_network_mcp_{}_{}.har", local_stamp(ts_us / 1_000_000), sha1_8(vm))
+    format!(
+        "dart_network_mcp_{}_{}.har",
+        local_stamp(ts_us / 1_000_000),
+        sha1_8(vm)
+    )
 }
 
 fn local_stamp(secs: i64) -> String {
@@ -422,7 +519,8 @@ fn local_stamp(secs: i64) -> String {
 
 fn touch(p: &std::path::Path, age_secs: i64) {
     let f = std::fs::OpenOptions::new().write(true).open(p).unwrap();
-    f.set_modified(SystemTime::now() - Duration::from_secs(age_secs.max(0) as u64)).unwrap();
+    f.set_modified(SystemTime::now() - Duration::from_secs(age_secs.max(0) as u64))
+        .unwrap();
 }
 
 #[test]
@@ -432,7 +530,8 @@ fn retention_sweep_deletes_expired_history_with_blobs_rows_and_exports_keeps_the
     let (_, uv) = fresh_schema();
     let now = now_us();
     let vm = |n: &str| format!("ws://127.0.0.1:1/{n}=/ws");
-    let (old, over, under, live, fresh) = (vm("old"), vm("over"), vm("under"), vm("live"), vm("fresh"));
+    let (old, over, under, live, fresh) =
+        (vm("old"), vm("over"), vm("under"), vm("live"), vm("fresh"));
     {
         let c = seed_db(&env, &key, uv);
         // fronteira de 7 dias: exatamente no limite expira; 120 s antes dele fica.
@@ -453,12 +552,23 @@ fn retention_sweep_deletes_expired_history_with_blobs_rows_and_exports_keeps_the
         std::fs::write(&p, b"{}").unwrap();
         p
     };
-    let (e_old, e_over, e_under, e_other) = (mk(&old), mk(&over), mk(&under), mk("ws://127.0.0.1:1/other=/ws"));
+    let (e_old, e_over, e_under, e_other) = (
+        mk(&old),
+        mk(&over),
+        mk(&under),
+        mk("ws://127.0.0.1:1/other=/ws"),
+    );
     let d = start_and_wait_json(&env);
     assert!(
         wait_until(Duration::from_secs(30), || {
             env.open_db(&key)
-                .and_then(|db| db.query_row("SELECT count(*) FROM sessions WHERE vm_uri=?1", [&old], |r| r.get::<_, i64>(0)))
+                .and_then(|db| {
+                    db.query_row(
+                        "SELECT count(*) FROM sessions WHERE vm_uri=?1",
+                        [&old],
+                        |r| r.get::<_, i64>(0),
+                    )
+                })
                 .map(|n| n == 0)
                 .unwrap_or(false)
         }),
@@ -467,10 +577,22 @@ fn retention_sweep_deletes_expired_history_with_blobs_rows_and_exports_keeps_the
     env.shutdown();
     let db = env.open_db(&key).unwrap();
     let has = |v: &String| -> (i64, i64, i64) {
-        let s = db.query_row("SELECT count(*) FROM sessions WHERE vm_uri=?1", [v], |r| r.get(0)).unwrap();
-        let q = db.query_row("SELECT count(*) FROM requests WHERE vm_uri=?1", [v], |r| r.get(0)).unwrap();
+        let s = db
+            .query_row("SELECT count(*) FROM sessions WHERE vm_uri=?1", [v], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let q = db
+            .query_row("SELECT count(*) FROM requests WHERE vm_uri=?1", [v], |r| {
+                r.get(0)
+            })
+            .unwrap();
         let b = db
-            .query_row("SELECT count(*) FROM blobs WHERE path LIKE ?1", [format!("blob:{}/%", sha256_hex(v.as_bytes()))], |r| r.get(0))
+            .query_row(
+                "SELECT count(*) FROM blobs WHERE path LIKE ?1",
+                [format!("blob:{}/%", sha256_hex(v.as_bytes()))],
+                |r| r.get(0),
+            )
             .unwrap();
         (s, q, b)
     };
@@ -478,9 +600,24 @@ fn retention_sweep_deletes_expired_history_with_blobs_rows_and_exports_keeps_the
     assert_eq!(has(&over), (0, 0, 0), "exatamente 7 dias deveria expirar");
     assert_eq!(has(&under), (1, 1, 1), "7 dias menos 120 s deveria ficar");
     assert_eq!(has(&fresh), (1, 1, 1));
-    assert_eq!(db.query_row("SELECT count(*) FROM sessions WHERE vm_uri=?1", [&live], |r| r.get::<_, i64>(0)).unwrap(), 1, "sessão live foi apagada");
-    assert!(!e_old.exists() && !e_over.exists(), "exports da sessão expirada ficaram");
-    assert!(e_under.exists() && e_other.exists(), "export de sessão que ficou foi apagado");
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM sessions WHERE vm_uri=?1",
+            [&live],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1,
+        "sessão live foi apagada"
+    );
+    assert!(
+        !e_old.exists() && !e_over.exists(),
+        "exports da sessão expirada ficaram"
+    );
+    assert!(
+        e_under.exists() && e_other.exists(),
+        "export de sessão que ficou foi apagado"
+    );
     stop(&env, d);
 }
 
@@ -502,18 +639,51 @@ fn exports_sweep_deletes_generated_names_at_24h_and_never_other_names() {
         p
     };
     let h = 3600;
-    let g_old = mk(format!("dart_network_mcp_{}_aaaaaaaa.har", local_stamp(now - 25 * h)), 25 * h);
+    let g_old = mk(
+        format!(
+            "dart_network_mcp_{}_aaaaaaaa.har",
+            local_stamp(now - 25 * h)
+        ),
+        25 * h,
+    );
     // fronteira: exatamente 24 h expira; 120 s antes fica.
-    let g_edge = mk(format!("dart_network_mcp_{}_bbbbbbbb.json", local_stamp(now - 24 * h)), 24 * h);
-    let g_young = mk(format!("dart_network_mcp_{}_cccccccc.har", local_stamp(now - 24 * h + 120)), 24 * h - 120);
+    let g_edge = mk(
+        format!(
+            "dart_network_mcp_{}_bbbbbbbb.json",
+            local_stamp(now - 24 * h)
+        ),
+        24 * h,
+    );
+    let g_young = mk(
+        format!(
+            "dart_network_mcp_{}_cccccccc.har",
+            local_stamp(now - 24 * h + 120)
+        ),
+        24 * h - 120,
+    );
     let u1 = mk("checkout_limpo.har".into(), 30 * 24 * h);
-    let u2 = mk(format!("meu_dart_network_mcp_{}_dddddddd.har", local_stamp(now - 30 * 24 * h)), 30 * 24 * h);
+    let u2 = mk(
+        format!(
+            "meu_dart_network_mcp_{}_dddddddd.har",
+            local_stamp(now - 30 * 24 * h)
+        ),
+        30 * 24 * h,
+    );
     let d = start_and_wait_json(&env);
-    assert!(wait_until(Duration::from_secs(30), || !g_old.exists()), "export gerado com 25 h não foi apagado");
+    assert!(
+        wait_until(Duration::from_secs(30), || !g_old.exists()),
+        "export gerado com 25 h não foi apagado"
+    );
     std::thread::sleep(Duration::from_secs(1));
-    assert!(!g_edge.exists(), "export com exatamente 24 h deveria ser apagado");
+    assert!(
+        !g_edge.exists(),
+        "export com exatamente 24 h deveria ser apagado"
+    );
     assert!(g_young.exists(), "export com 24 h menos 120 s foi apagado");
-    assert!(u1.exists() && u2.exists(), "arquivo com outro nome foi apagado");
+    assert!(
+        u1.exists() && u2.exists(),
+        "arquivo com outro nome foi apagado"
+    );
     stop(&env, d);
 }
 
@@ -544,7 +714,10 @@ fn single_instance_two_proxies_share_one_daemon_and_it_exits_after_the_last_clie
     std::thread::sleep(Duration::from_millis(500));
     assert!(pid_alive(pid), "daemon saiu com cliente ainda conectado");
     b.close();
-    assert!(wait_until(Duration::from_secs(20), || !pid_alive(pid)), "daemon não saiu após o último cliente");
+    assert!(
+        wait_until(Duration::from_secs(20), || !pid_alive(pid)),
+        "daemon não saiu após o último cliente"
+    );
 }
 
 #[test]
@@ -594,9 +767,15 @@ fn shutdown_without_runtime_is_ignored() {
     let mut d = env.spawn_daemon();
     env.wait_daemon_json(d.id());
     let (port, token, build) = handshake_build(&env);
-    let _ = send_line(port, &json!({"token": token, "build": "x", "shutdown": true}));
+    let _ = send_line(
+        port,
+        &json!({"token": token, "build": "x", "shutdown": true}),
+    );
     std::thread::sleep(Duration::from_secs(2));
-    assert!(d.try_wait().unwrap().is_none(), "shutdown sem runtime derrubou o daemon");
+    assert!(
+        d.try_wait().unwrap().is_none(),
+        "shutdown sem runtime derrubou o daemon"
+    );
     let r = send_line(port, &json!({"token": token, "build": build})).unwrap();
     assert!(r.contains("true"), "daemon deixou de responder: {r:?}");
     env.shutdown();
@@ -609,18 +788,28 @@ fn shutdown_with_runtime_rust_stops_the_daemon() {
     let mut d = env.spawn_daemon();
     env.wait_daemon_json(d.id());
     let (port, token, _) = handshake_build(&env);
-    let _ = send_line(port, &json!({"token": token, "build": "x", "shutdown": true, "runtime": "rust"}));
+    let _ = send_line(
+        port,
+        &json!({"token": token, "build": "x", "shutdown": true, "runtime": "rust"}),
+    );
     let end = std::time::Instant::now() + Duration::from_secs(15);
     while d.try_wait().unwrap().is_none() && std::time::Instant::now() < end {
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert!(d.try_wait().unwrap().is_some(), "daemon não saiu no shutdown com runtime");
+    assert!(
+        d.try_wait().unwrap().is_some(),
+        "daemon não saiu no shutdown com runtime"
+    );
 }
 
 // ---- takeover: só contra processos que o teste cria
 
 fn spawn_sleeper() -> std::process::Child {
-    std::process::Command::new("sleep").arg("300").stdout(Stdio::null()).spawn().unwrap()
+    std::process::Command::new("sleep")
+        .arg("300")
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap()
 }
 
 #[test]
@@ -633,21 +822,26 @@ fn takeover_sends_token_shutdown_to_a_registered_non_rust_daemon_and_exits_0() {
     let port = listener.local_addr().unwrap().port();
     std::fs::write(
         env.data.join("daemon.json"),
-        json!({"pid": lpid, "port": port, "token": "tok-legacy", "build": "dart-fake-build"}).to_string(),
+        json!({"pid": lpid, "port": port, "token": "tok-legacy", "build": "dart-fake-build"})
+            .to_string(),
     )
     .unwrap();
     let h = std::thread::spawn(move || {
         use std::io::{BufRead, BufReader, Write};
         let (mut s, _) = listener.accept().unwrap();
         let mut line = String::new();
-        BufReader::new(s.try_clone().unwrap()).read_line(&mut line).unwrap();
+        BufReader::new(s.try_clone().unwrap())
+            .read_line(&mut line)
+            .unwrap();
         let _ = s.write_all(b"{\"ok\":true}\n");
         // simula o Dart fechando depois do shutdown
         unsafe { libc::kill(lpid as i32, libc::SIGTERM) };
         line
     });
     let mut c = env.cmd();
-    c.arg("--takeover").stdout(Stdio::null()).stderr(Stdio::null());
+    c.arg("--takeover")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     let mut child = c.spawn().unwrap();
     let end = std::time::Instant::now() + Duration::from_secs(30);
     while child.try_wait().unwrap().is_none() && std::time::Instant::now() < end {
@@ -671,14 +865,21 @@ fn takeover_does_not_kill_a_pid_that_is_not_the_mcp_binary() {
     let env = Env::new(60_000);
     std::fs::create_dir_all(&env.data).unwrap();
     let mut other = spawn_sleeper();
-    let dead_port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let dead_port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     std::fs::write(
         env.data.join("daemon.json"),
-        json!({"pid": other.id(), "port": dead_port, "token": "t", "build": "dart-fake-build"}).to_string(),
+        json!({"pid": other.id(), "port": dead_port, "token": "t", "build": "dart-fake-build"})
+            .to_string(),
     )
     .unwrap();
     let mut c = env.cmd();
-    c.arg("--takeover").stdout(Stdio::null()).stderr(Stdio::null());
+    c.arg("--takeover")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     let mut child = c.spawn().unwrap();
     let end = std::time::Instant::now() + Duration::from_secs(40);
     while child.try_wait().unwrap().is_none() && std::time::Instant::now() < end {
@@ -712,7 +913,13 @@ fn cli_help_exit_0_lists_every_command_and_touches_nothing() {
     let out = env.cmd().arg("--help").output().unwrap();
     assert!(out.status.success());
     let s = String::from_utf8_lossy(&out.stdout);
-    for f in ["--daemon", "--takeover", "--upgrade", "--check-update", "--version"] {
+    for f in [
+        "--daemon",
+        "--takeover",
+        "--upgrade",
+        "--check-update",
+        "--version",
+    ] {
         assert!(s.contains(f), "ajuda sem {f}: {s}");
     }
     assert!(!env.data.exists() && !env.key_file.exists());

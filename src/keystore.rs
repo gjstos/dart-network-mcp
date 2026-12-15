@@ -19,7 +19,9 @@ struct FileBackend(PathBuf);
 impl SecretBackend for FileBackend {
     fn read(&self) -> Option<String> {
         // An empty file is a crash between create and write, not a stored value.
-        std::fs::read_to_string(&self.0).ok().filter(|t| !t.trim().is_empty())
+        std::fs::read_to_string(&self.0)
+            .ok()
+            .filter(|t| !t.trim().is_empty())
     }
 
     fn write(&self, value: &str) -> Result<(), String> {
@@ -36,7 +38,8 @@ impl SecretBackend for FileBackend {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| e.to_string())?;
         }
         f.write_all(value.as_bytes()).map_err(|e| e.to_string())
     }
@@ -46,7 +49,10 @@ struct KeyringBackend;
 
 impl SecretBackend for KeyringBackend {
     fn read(&self) -> Option<String> {
-        keyring::Entry::new(SERVICE, ACCOUNT).ok()?.get_password().ok()
+        keyring::Entry::new(SERVICE, ACCOUNT)
+            .ok()?
+            .get_password()
+            .ok()
     }
 
     fn write(&self, value: &str) -> Result<(), String> {
@@ -107,11 +113,18 @@ impl SecretBackend for DpapiReadBackend {
 
 fn config_dir() -> PathBuf {
     let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    let home = var("HOME").or_else(|| var("USERPROFILE")).map(PathBuf::from).unwrap_or_default();
+    let home = var("HOME")
+        .or_else(|| var("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_default();
     let base = if cfg!(windows) {
-        var("APPDATA").map(PathBuf::from).unwrap_or_else(|| home.join("AppData").join("Roaming"))
+        var("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData").join("Roaming"))
     } else {
-        var("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"))
+        var("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"))
     };
     base.join("dart-network-mcp")
 }
@@ -119,7 +132,10 @@ fn config_dir() -> PathBuf {
 /// OS keystore first; a 0600 file outside the data directory as the fallback.
 /// DART_NETWORK_MCP_KEY_FILE pins the file alone (CI, tests, no keystore).
 fn default_backends() -> Vec<Box<dyn SecretBackend>> {
-    if let Some(p) = std::env::var("DART_NETWORK_MCP_KEY_FILE").ok().filter(|v| !v.is_empty()) {
+    if let Some(p) = std::env::var("DART_NETWORK_MCP_KEY_FILE")
+        .ok()
+        .filter(|v| !v.is_empty())
+    {
         return vec![Box::new(FileBackend(PathBuf::from(p)))];
     }
     let mut v: Vec<Box<dyn SecretBackend>> = vec![Box::new(KeyringBackend)];
@@ -142,7 +158,10 @@ fn parse_key(text: &str) -> Result<[u8; 32], StoreError> {
     bytes.try_into().map_err(|_| bad())
 }
 
-fn load_or_create(backends: &[Box<dyn SecretBackend>], database_exists: bool) -> Result<[u8; 32], StoreError> {
+fn load_or_create(
+    backends: &[Box<dyn SecretBackend>],
+    database_exists: bool,
+) -> Result<[u8; 32], StoreError> {
     for b in backends {
         if let Some(v) = b.read() {
             return parse_key(&v);
@@ -154,14 +173,17 @@ fn load_or_create(backends: &[Box<dyn SecretBackend>], database_exists: bool) ->
         ));
     }
     let mut key = [0u8; 32];
-    getrandom::fill(&mut key).map_err(|e| StoreError::Key(format!("random source unavailable: {e}")))?;
+    getrandom::fill(&mut key)
+        .map_err(|e| StoreError::Key(format!("random source unavailable: {e}")))?;
     let text = hex::encode(key);
     for b in backends {
         if b.write(&text).is_ok() {
             return Ok(key);
         }
     }
-    Err(StoreError::Key("no backend could store the data key".into()))
+    Err(StoreError::Key(
+        "no backend could store the data key".into(),
+    ))
 }
 
 /// Loads the 256-bit key; creates and stores one only when no database exists yet.
@@ -199,7 +221,10 @@ mod tests {
         std::fs::write(&path, "").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         load_or_create(&file_backends(&path), false).unwrap();
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 
     #[test]
@@ -217,7 +242,10 @@ mod tests {
         let path = dir.path().join("key");
         for bad in ["abc", &"zz".repeat(32), &"ab".repeat(33)] {
             std::fs::write(&path, bad).unwrap();
-            assert!(matches!(load_or_create(&file_backends(&path), false), Err(StoreError::Key(_))));
+            assert!(matches!(
+                load_or_create(&file_backends(&path), false),
+                Err(StoreError::Key(_))
+            ));
             assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
         }
     }
@@ -227,19 +255,27 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("key");
         std::fs::write(&path, format!("{}\n", "AB".repeat(32))).unwrap();
-        assert_eq!(load_or_create(&file_backends(&path), true).unwrap(), [0xab; 32]);
+        assert_eq!(
+            load_or_create(&file_backends(&path), true).unwrap(),
+            [0xab; 32]
+        );
     }
 
     #[test]
     fn falls_back_to_next_backend_when_first_cannot_write() {
         struct Broken;
         impl SecretBackend for Broken {
-            fn read(&self) -> Option<String> { None }
-            fn write(&self, _: &str) -> Result<(), String> { Err("down".into()) }
+            fn read(&self) -> Option<String> {
+                None
+            }
+            fn write(&self, _: &str) -> Result<(), String> {
+                Err("down".into())
+            }
         }
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("key");
-        let backends: Vec<Box<dyn SecretBackend>> = vec![Box::new(Broken), Box::new(FileBackend(path.clone()))];
+        let backends: Vec<Box<dyn SecretBackend>> =
+            vec![Box::new(Broken), Box::new(FileBackend(path.clone()))];
         let key = load_or_create(&backends, false).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), hex::encode(key));
     }

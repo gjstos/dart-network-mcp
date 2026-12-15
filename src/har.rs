@@ -1,6 +1,6 @@
 //! HAR 1.2 export, byte-for-byte what Dart `har_export.dart` + `_writeHarIncrementally` produce.
 use base64::Engine;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::io::{self, Write};
 
 /// One request with bodies as raw bytes; text/base64 conversion happens only on output.
@@ -56,8 +56,17 @@ pub fn iso8601_utc(micros: i64) -> String {
     let sub = micros.rem_euclid(1_000_000);
     let (y, mo, d) = civil_from_days(secs.div_euclid(86_400));
     let tod = secs.rem_euclid(86_400);
-    let frac = if sub % 1000 == 0 { format!("{:03}", sub / 1000) } else { format!("{sub:06}") };
-    format!("{y:04}-{mo:02}-{d:02}T{:02}:{:02}:{:02}.{frac}Z", tod / 3600, tod % 3600 / 60, tod % 60)
+    let frac = if sub % 1000 == 0 {
+        format!("{:03}", sub / 1000)
+    } else {
+        format!("{sub:06}")
+    };
+    format!(
+        "{y:04}-{mo:02}-{d:02}T{:02}:{:02}:{:02}.{frac}Z",
+        tod / 3600,
+        tod % 3600 / 60,
+        tod % 60
+    )
 }
 
 pub fn build_har(requests: &[ExportableRequest], version: &str) -> Value {
@@ -86,8 +95,10 @@ fn har_request(r: &ExportableRequest) -> Value {
     o.insert("url".into(), json!(r.uri));
     o.insert("httpVersion".into(), json!("HTTP/1.1"));
     o.insert("headers".into(), har_headers(&r.request_headers));
-    let query: Vec<Value> =
-        query_parameters(&r.uri).into_iter().map(|(k, v)| json!({"name": k, "value": v})).collect();
+    let query: Vec<Value> = query_parameters(&r.uri)
+        .into_iter()
+        .map(|(k, v)| json!({"name": k, "value": v}))
+        .collect();
     o.insert("queryString".into(), Value::Array(query));
     if let Some(body) = &r.request_body {
         let (text, enc) = encode_body_text(body);
@@ -112,12 +123,18 @@ fn har_response(r: &ExportableRequest) -> Value {
 }
 
 fn har_headers(h: &[(String, String)]) -> Value {
-    Value::Array(h.iter().map(|(k, v)| json!({"name": k, "value": v})).collect())
+    Value::Array(
+        h.iter()
+            .map(|(k, v)| json!({"name": k, "value": v}))
+            .collect(),
+    )
 }
 
 fn har_content(body: Option<&[u8]>, headers: &[(String, String)]) -> Value {
     let mime = mime_type(headers);
-    let Some(body) = body else { return json!({"mimeType": mime, "size": 0}) };
+    let Some(body) = body else {
+        return json!({"mimeType": mime, "size": 0});
+    };
     let (text, enc) = encode_body_text(body);
     let mut o = Map::new();
     o.insert("mimeType".into(), json!(mime));
@@ -151,7 +168,9 @@ fn encode_body_text(body: &[u8]) -> (String, Option<&'static str>) {
 /// Dart `Uri.queryParameters`: form-style decoding, a repeated key keeps its first slot and the last value.
 fn query_parameters(uri: &str) -> Vec<(String, String)> {
     let no_frag = uri.split('#').next().unwrap_or("");
-    let Some((_, query)) = no_frag.split_once('?') else { return vec![] };
+    let Some((_, query)) = no_frag.split_once('?') else {
+        return vec![];
+    };
     let mut out: Vec<(String, String)> = vec![];
     for part in query.split('&') {
         let (k, v) = match part.find('=') {
@@ -222,14 +241,20 @@ impl<W: Write> HarWriter<W> {
     }
 
     pub fn entry(&mut self, r: &ExportableRequest) -> io::Result<()> {
-        self.w.write_all(if self.count > 0 { b",\n" } else { b"\n" })?;
-        self.w.write_all(indented(&har_entry(r), "      ").as_bytes())?;
+        self.w
+            .write_all(if self.count > 0 { b",\n" } else { b"\n" })?;
+        self.w
+            .write_all(indented(&har_entry(r), "      ").as_bytes())?;
         self.count += 1;
         Ok(())
     }
 
     pub fn finish(mut self) -> io::Result<(usize, W)> {
-        self.w.write_all(if self.count > 0 { b"\n    ]\n  }\n}\n" } else { b"]\n  }\n}\n" })?;
+        self.w.write_all(if self.count > 0 {
+            b"\n    ]\n  }\n}\n"
+        } else {
+            b"]\n  }\n}\n"
+        })?;
         Ok((self.count, self.w))
     }
 }
@@ -255,8 +280,14 @@ mod tests {
 
     #[test]
     fn iso_matches_dart() {
-        assert_eq!(iso8601_utc(1_700_000_000_123_456), "2023-11-14T22:13:20.123456Z");
-        assert_eq!(iso8601_utc(1_700_000_000_123_000), "2023-11-14T22:13:20.123Z");
+        assert_eq!(
+            iso8601_utc(1_700_000_000_123_456),
+            "2023-11-14T22:13:20.123456Z"
+        );
+        assert_eq!(
+            iso8601_utc(1_700_000_000_123_000),
+            "2023-11-14T22:13:20.123Z"
+        );
         assert_eq!(iso8601_utc(0), "1970-01-01T00:00:00.000Z");
     }
 
@@ -265,7 +296,11 @@ mod tests {
         let q = query_parameters("http://a/b?x=1&x=2&&=3&y&z=a+b%20c#f");
         assert_eq!(
             q,
-            vec![("x".into(), "2".into()), ("y".into(), "".into()), ("z".into(), "a b c".into())]
+            vec![
+                ("x".into(), "2".into()),
+                ("y".into(), "".into()),
+                ("z".into(), "a b c".into())
+            ]
         );
     }
 
@@ -277,7 +312,10 @@ mod tests {
         assert!(e["request"]["postData"].get("encoding").is_none());
         assert_eq!(e["response"]["content"]["encoding"], "base64");
         assert_eq!(e["response"]["content"]["size"], 2);
-        assert_eq!(e["response"]["content"]["mimeType"], "application/octet-stream");
+        assert_eq!(
+            e["response"]["content"]["mimeType"],
+            "application/octet-stream"
+        );
         assert_eq!(e["timings"]["wait"], 500);
     }
 
@@ -304,9 +342,15 @@ mod tests {
 
     #[test]
     fn empty_writer_matches_pretty_build() {
-        let (n, buf) = HarWriter::begin(Vec::new(), "0.1.0").unwrap().finish().unwrap();
+        let (n, buf) = HarWriter::begin(Vec::new(), "0.1.0")
+            .unwrap()
+            .finish()
+            .unwrap();
         assert_eq!(n, 0);
         let text = String::from_utf8(buf).unwrap();
-        assert_eq!(text, serde_json::to_string_pretty(&build_har(&[], "0.1.0")).unwrap() + "\n");
+        assert_eq!(
+            text,
+            serde_json::to_string_pretty(&build_har(&[], "0.1.0")).unwrap() + "\n"
+        );
     }
 }

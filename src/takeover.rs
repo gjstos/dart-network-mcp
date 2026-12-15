@@ -1,5 +1,5 @@
 //! Exclusivity: no legacy (Dart) MCP process may stay alive once the Rust runtime is in charge.
-use crate::daemon::{daemon_info_path, read_daemon_info, DaemonInfo};
+use crate::daemon::{DaemonInfo, daemon_info_path, read_daemon_info};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -48,40 +48,46 @@ fn is_mcp_name(p: &Path) -> bool {
 
 fn identity() -> Identity {
     let mut legacy_paths = Vec::new();
-    if let Ok(p) = std::env::var("DART_NETWORK_MCP_LEGACY_EXE") {
-        if !p.is_empty() {
-            legacy_paths.push(PathBuf::from(p));
-        }
+    if let Ok(p) = std::env::var("DART_NETWORK_MCP_LEGACY_EXE")
+        && !p.is_empty()
+    {
+        legacy_paths.push(PathBuf::from(p));
     }
     let mut current = None;
     // Only the installed binary sweeps the machine: a dev build must never reach the user's real install.
-    if let Ok(exe) = std::env::current_exe() {
-        if is_mcp_name(&exe) {
-            if let Ok(m) = std::fs::metadata(&exe).and_then(|m| m.modified()) {
-                current = Some((exe.clone(), m));
-            }
-            let bin_dir = std::env::var_os("DART_NETWORK_MCP_BIN_DIR")
-                .map(PathBuf::from)
-                .or_else(|| {
-                    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-                    Some(PathBuf::from(home).join(".local").join("bin"))
-                });
-            if let Some(d) = bin_dir {
-                let installed = d.join(exe.file_name().unwrap_or_default());
-                if !same_file(&installed, &exe) {
-                    legacy_paths.push(installed);
-                }
+    if let Ok(exe) = std::env::current_exe()
+        && is_mcp_name(&exe)
+    {
+        if let Ok(m) = std::fs::metadata(&exe).and_then(|m| m.modified()) {
+            current = Some((exe.clone(), m));
+        }
+        let bin_dir = std::env::var_os("DART_NETWORK_MCP_BIN_DIR")
+            .map(PathBuf::from)
+            .or_else(|| {
+                let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+                Some(PathBuf::from(home).join(".local").join("bin"))
+            });
+        if let Some(d) = bin_dir {
+            let installed = d.join(exe.file_name().unwrap_or_default());
+            if !same_file(&installed, &exe) {
+                legacy_paths.push(installed);
             }
         }
     }
-    Identity { legacy_paths, current }
+    Identity {
+        legacy_paths,
+        current,
+    }
 }
 
 impl Identity {
     fn matches_path(&self, p: &Proc) -> bool {
         is_mcp_name(&p.path)
             && (self.legacy_paths.iter().any(|l| same_file(l, &p.path))
-                || self.current.as_ref().is_some_and(|(c, _)| same_file(c, &p.path)))
+                || self
+                    .current
+                    .as_ref()
+                    .is_some_and(|(c, _)| same_file(c, &p.path)))
     }
 
     /// Legacy = an old install path, or the current path but started before (or with the file gone from) the binary now installed.
@@ -92,8 +98,12 @@ impl Identity {
         if self.legacy_paths.iter().any(|l| same_file(l, &p.path)) || p.deleted {
             return true;
         }
-        let Some((_, mtime)) = &self.current else { return false };
-        let age = SystemTime::now().duration_since(*mtime).map_or(0, |d| d.as_secs());
+        let Some((_, mtime)) = &self.current else {
+            return false;
+        };
+        let age = SystemTime::now()
+            .duration_since(*mtime)
+            .map_or(0, |d| d.as_secs());
         p.elapsed_secs > age + 1
     }
 }
@@ -123,13 +133,18 @@ fn parse_etime(s: &str) -> u64 {
         Some((d, r)) => (d.parse::<u64>().unwrap_or(0), r),
         None => (0, s),
     };
-    let secs = rest.split(':').fold(0u64, |acc, p| acc * 60 + p.parse::<u64>().unwrap_or(0));
+    let secs = rest
+        .split(':')
+        .fold(0u64, |acc, p| acc * 60 + p.parse::<u64>().unwrap_or(0));
     days * 86400 + secs
 }
 
 #[cfg(unix)]
 fn list_procs() -> Vec<Proc> {
-    let Ok(out) = Command::new("ps").args(["-axo", "pid=,uid=,etime=,stat=,comm="]).output() else {
+    let Ok(out) = Command::new("ps")
+        .args(["-axo", "pid=,uid=,etime=,stat=,comm="])
+        .output()
+    else {
         return Vec::new();
     };
     String::from_utf8_lossy(&out.stdout)
@@ -143,7 +158,9 @@ fn list_procs() -> Vec<Proc> {
             // `comm` is the full path on macOS and may contain spaces.
             let mut comm = l.trim_start();
             for _ in 0..4 {
-                comm = comm.trim_start_matches(|c: char| !c.is_whitespace()).trim_start();
+                comm = comm
+                    .trim_start_matches(|c: char| !c.is_whitespace())
+                    .trim_start();
             }
             let (mut path, mut deleted) = (PathBuf::from(comm), false);
             if cfg!(target_os = "linux") {
@@ -158,7 +175,14 @@ fn list_procs() -> Vec<Proc> {
                     Err(_) => return None,
                 }
             }
-            Some(Proc { pid, uid: Some(uid), elapsed_secs: etime, zombie: stat.starts_with('Z'), deleted, path })
+            Some(Proc {
+                pid,
+                uid: Some(uid),
+                elapsed_secs: etime,
+                zombie: stat.starts_with('Z'),
+                deleted,
+                path,
+            })
         })
         .collect()
 }
@@ -166,7 +190,10 @@ fn list_procs() -> Vec<Proc> {
 #[cfg(windows)]
 fn list_procs() -> Vec<Proc> {
     let script = "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId)|$($_.ExecutablePath)|$([int]((Get-Date) - $_.CreationDate).TotalSeconds)\" }";
-    let Ok(out) = Command::new("powershell").args(["-NoProfile", "-Command", script]).output() else {
+    let Ok(out) = Command::new("powershell")
+        .args(["-NoProfile", "-Command", script])
+        .output()
+    else {
         return Vec::new();
     };
     String::from_utf8_lossy(&out.stdout)
@@ -176,7 +203,14 @@ fn list_procs() -> Vec<Proc> {
             let pid = it.next()?.parse().ok()?;
             let path = it.next()?;
             let elapsed_secs = it.next()?.parse().ok()?;
-            (!path.is_empty()).then(|| Proc { pid, uid: None, elapsed_secs, zombie: false, deleted: false, path: PathBuf::from(path) })
+            (!path.is_empty()).then(|| Proc {
+                pid,
+                uid: None,
+                elapsed_secs,
+                zombie: false,
+                deleted: false,
+                path: PathBuf::from(path),
+            })
         })
         .collect()
 }
@@ -191,7 +225,12 @@ fn alive(pid: u32) -> bool {
 
 #[cfg(unix)]
 fn signal(pid: u32, force: bool) {
-    unsafe { libc::kill(pid as i32, if force { libc::SIGKILL } else { libc::SIGTERM }) };
+    unsafe {
+        libc::kill(
+            pid as i32,
+            if force { libc::SIGKILL } else { libc::SIGTERM },
+        )
+    };
 }
 #[cfg(windows)]
 fn signal(pid: u32, force: bool) {
@@ -203,7 +242,10 @@ fn signal(pid: u32, force: bool) {
 }
 
 fn env_ms(name: &str, default: u64) -> Duration {
-    let ms = std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
+    let ms = std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default);
     Duration::from_millis(ms)
 }
 
@@ -234,7 +276,9 @@ fn terminate(ident: &Identity, pids: &[u32], term_wait: Duration) -> (Vec<u32>, 
 
 fn ask_shutdown(info: &DaemonInfo) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], info.port));
-    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(1)) else { return false };
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(1)) else {
+        return false;
+    };
     let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
     let msg = serde_json::json!({"token": info.token, "shutdown": true}).to_string() + "\n";
     if s.write_all(msg.as_bytes()).is_err() {
@@ -292,16 +336,20 @@ pub fn evict_legacy(dir: &Path) -> Report {
     targets.retain(|p| !protected.contains(p));
 
     if !targets.is_empty() {
-        let (gone, left) = terminate(&ident, &targets, env_ms("DART_NETWORK_MCP_TAKEOVER_TERM_MS", 5_000));
+        let (gone, left) = terminate(
+            &ident,
+            &targets,
+            env_ms("DART_NETWORK_MCP_TAKEOVER_TERM_MS", 5_000),
+        );
         report.killed = gone;
         report.remaining = left;
     }
-    if report.remaining.is_empty() {
-        if let Some(info) = read_daemon_info(dir) {
-            if !info.is_rust() && !alive(info.pid) {
-                let _ = std::fs::remove_file(daemon_info_path(dir));
-            }
-        }
+    if report.remaining.is_empty()
+        && let Some(info) = read_daemon_info(dir)
+        && !info.is_rust()
+        && !alive(info.pid)
+    {
+        let _ = std::fs::remove_file(daemon_info_path(dir));
     }
     report
 }
@@ -314,7 +362,10 @@ pub fn run(dir: &Path) -> i32 {
     if r.remaining.is_empty() {
         0
     } else {
-        eprintln!("dart-network-mcp: legacy processes still running: {:?}", r.remaining);
+        eprintln!(
+            "dart-network-mcp: legacy processes still running: {:?}",
+            r.remaining
+        );
         1
     }
 }
@@ -331,14 +382,27 @@ mod tests {
     }
 
     fn proc(path: &str, elapsed: u64) -> Proc {
-        Proc { pid: 1, uid: None, elapsed_secs: elapsed, zombie: false, deleted: false, path: PathBuf::from(path) }
+        Proc {
+            pid: 1,
+            uid: None,
+            elapsed_secs: elapsed,
+            zombie: false,
+            deleted: false,
+            path: PathBuf::from(path),
+        }
     }
 
     #[test]
     fn name_must_match_even_for_declared_paths() {
-        let ident = Identity { legacy_paths: vec![PathBuf::from("/x/sleep")], current: None };
+        let ident = Identity {
+            legacy_paths: vec![PathBuf::from("/x/sleep")],
+            current: None,
+        };
         assert!(!ident.is_legacy(&proc("/x/sleep", 100)));
-        let ident = Identity { legacy_paths: vec![PathBuf::from("/x/dart_network_mcp")], current: None };
+        let ident = Identity {
+            legacy_paths: vec![PathBuf::from("/x/dart_network_mcp")],
+            current: None,
+        };
         assert!(ident.is_legacy(&proc("/x/dart_network_mcp", 0)));
         assert!(!ident.is_legacy(&proc("/y/dart_network_mcp", 100)));
     }

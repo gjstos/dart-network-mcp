@@ -1,6 +1,6 @@
 //! Encrypted store: API mirrors Dart `SessionStore` + `BlobTrafficFiles` 1:1 (snake_case).
-use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row};
-use serde_json::{json, Value};
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
@@ -22,14 +22,20 @@ pub enum StoreError {
     Io(String),
 }
 impl std::fmt::Display for StoreError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "{self:?}") }
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
 }
 impl std::error::Error for StoreError {}
 impl From<rusqlite::Error> for StoreError {
-    fn from(e: rusqlite::Error) -> Self { StoreError::Db(e.to_string()) }
+    fn from(e: rusqlite::Error) -> Self {
+        StoreError::Db(e.to_string())
+    }
 }
 impl From<std::io::Error> for StoreError {
-    fn from(e: std::io::Error) -> Self { StoreError::Io(e.to_string()) }
+    fn from(e: std::io::Error) -> Self {
+        StoreError::Io(e.to_string())
+    }
 }
 pub type Result<T> = std::result::Result<T, StoreError>;
 
@@ -112,13 +118,19 @@ fn key_text(key: &[u8; 32]) -> String {
 fn open_keyed(path: &Path, key: &[u8; 32]) -> rusqlite::Result<Connection> {
     let db = Connection::open(path)?;
     db.pragma_update(None, "key", key_text(key))?;
-    db.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))?;
+    db.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+        r.get::<_, i64>(0)
+    })?;
     Ok(db)
 }
 
 fn can_read_plaintext(path: &Path) -> bool {
     Connection::open(path)
-        .and_then(|db| db.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)))
+        .and_then(|db| {
+            db.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+                r.get::<_, i64>(0)
+            })
+        })
         .is_ok()
 }
 
@@ -144,7 +156,10 @@ fn convert_plaintext(path: &Path, key: &[u8; 32]) -> Result<()> {
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         let tmp_text = tmp.to_string_lossy().into_owned();
         let result = (|| -> rusqlite::Result<()> {
-            db.execute("ATTACH DATABASE ?1 AS enc KEY ?2", params![tmp_text, key_text(key)])?;
+            db.execute(
+                "ATTACH DATABASE ?1 AS enc KEY ?2",
+                params![tmp_text, key_text(key)],
+            )?;
             db.query_row("SELECT sqlcipher_export('enc')", [], |_| Ok(()))?;
             db.execute_batch(&format!("PRAGMA enc.user_version = {version}"))?;
             db.execute_batch("DETACH DATABASE enc")?;
@@ -174,7 +189,9 @@ fn convert_plaintext(path: &Path, key: &[u8; 32]) -> Result<()> {
         Err(e) => {
             let _ = fs::remove_file(path);
             let _ = fs::rename(&bak, path);
-            Err(StoreError::Db(format!("plaintext conversion failed validation: {e}")))
+            Err(StoreError::Db(format!(
+                "plaintext conversion failed validation: {e}"
+            )))
         }
     }
 }
@@ -217,7 +234,9 @@ fn normalize_abs(p: &Path) -> PathBuf {
 }
 
 fn is_real_dir(p: &Path) -> bool {
-    fs::symlink_metadata(p).map(|m| m.file_type().is_dir()).unwrap_or(false)
+    fs::symlink_metadata(p)
+        .map(|m| m.file_type().is_dir())
+        .unwrap_or(false)
 }
 
 /// Deletes a regular file only when it lives (symlinks resolved) under `bodies_dir`.
@@ -231,7 +250,10 @@ fn delete_inside_bodies(path: &Path, bodies_dir: &Path) -> bool {
         _ => return false,
     }
     // A symlinked directory inside bodies would otherwise let a lexical match escape it.
-    let inside = match (n.parent().map(fs::canonicalize), fs::canonicalize(bodies_dir)) {
+    let inside = match (
+        n.parent().map(fs::canonicalize),
+        fs::canonicalize(bodies_dir),
+    ) {
         (Some(Ok(parent)), Ok(root)) => parent.starts_with(&root),
         _ => false,
     };
@@ -239,7 +261,9 @@ fn delete_inside_bodies(path: &Path, bodies_dir: &Path) -> bool {
 }
 
 fn escape_like(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+    s.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
 }
 
 const SESSION_COLS: &str = "vm_uri, state, app_name, isolate_ids, started_at, disconnected_at, \
@@ -247,8 +271,9 @@ const SESSION_COLS: &str = "vm_uri, state, app_name, isolate_ids, started_at, di
 
 fn session_from_row(r: &Row) -> rusqlite::Result<SessionRecord> {
     let ids: String = r.get("isolate_ids")?;
-    let isolate_ids: Vec<String> = serde_json::from_str(&ids)
-        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e)))?;
+    let isolate_ids: Vec<String> = serde_json::from_str(&ids).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
+    })?;
     Ok(SessionRecord {
         vm_uri: r.get("vm_uri")?,
         state: r.get("state")?,
@@ -302,24 +327,37 @@ fn filter_sql(vm_uri: &str, f: &RequestFilter) -> (String, Vec<rusqlite::types::
 }
 
 fn blob_stem(vm_uri: &str, request_id: &str, start_time: i64) -> String {
-    format!("{BLOB_PREFIX}{}/{start_time}_{}", sha_hex(vm_uri), sha_hex(request_id))
+    format!(
+        "{BLOB_PREFIX}{}/{start_time}_{}",
+        sha_hex(vm_uri),
+        sha_hex(request_id)
+    )
 }
 
 fn put_blob(db: &Connection, path: &str, data: &[u8]) -> rusqlite::Result<()> {
-    db.execute("INSERT OR REPLACE INTO blobs(path, data) VALUES (?1, ?2)", params![path, data])?;
+    db.execute(
+        "INSERT OR REPLACE INTO blobs(path, data) VALUES (?1, ?2)",
+        params![path, data],
+    )?;
     Ok(())
 }
 
 fn get_blob(db: &Connection, path: &str) -> Option<Vec<u8>> {
-    db.query_row("SELECT data FROM blobs WHERE path = ?1", [path], |r| r.get::<_, Vec<u8>>(0))
-        .optional()
-        .ok()
-        .flatten()
+    db.query_row("SELECT data FROM blobs WHERE path = ?1", [path], |r| {
+        r.get::<_, Vec<u8>>(0)
+    })
+    .optional()
+    .ok()
+    .flatten()
 }
 
 /// Insertion-ordered JSON object (serde_json `preserve_order`), as Dart's LinkedHashMap.
 pub fn headers_json(h: &[(String, String)]) -> Value {
-    Value::Object(h.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect())
+    Value::Object(
+        h.iter()
+            .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+            .collect(),
+    )
 }
 
 /// Mirrors Dart `mapOf`: any non-string value makes the whole document read as empty.
@@ -337,8 +375,14 @@ fn parse_headers(bytes: &[u8]) -> HeaderMaps {
     let Ok(Value::Object(doc)) = serde_json::from_slice::<Value>(bytes) else {
         return HeaderMaps::default();
     };
-    match (map_of(&doc, "requestHeaders"), map_of(&doc, "responseHeaders")) {
-        (Some(request_headers), Some(response_headers)) => HeaderMaps { request_headers, response_headers },
+    match (
+        map_of(&doc, "requestHeaders"),
+        map_of(&doc, "responseHeaders"),
+    ) {
+        (Some(request_headers), Some(response_headers)) => HeaderMaps {
+            request_headers,
+            response_headers,
+        },
         _ => HeaderMaps::default(),
     }
 }
@@ -371,10 +415,10 @@ impl Store {
     /// A plaintext file is converted in place; an undecryptable file is a `StoreError::Key`
     /// (a wrong key and the old ChaCha20 format look the same, see `open_or_quarantine`).
     pub fn open(database_path: &Path, data_dir: &Path, key: &[u8; 32]) -> Result<Store> {
-        if let Some(parent) = database_path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = database_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
         }
         let existed = file_non_empty(database_path);
         let db = match open_keyed(database_path, key) {
@@ -396,11 +440,18 @@ impl Store {
 
     /// Like `open`, but a file that opens neither with the key nor in plaintext is moved to
     /// `<db>.unreadable` (kept, never deleted) and a fresh database is created.
-    pub fn open_or_quarantine(database_path: &Path, data_dir: &Path, key: &[u8; 32]) -> Result<Store> {
+    pub fn open_or_quarantine(
+        database_path: &Path,
+        data_dir: &Path,
+        key: &[u8; 32],
+    ) -> Result<Store> {
         match Self::open(database_path, data_dir, key) {
             Err(StoreError::Key(msg)) => {
                 let moved = quarantine(database_path)?;
-                eprintln!("dart-network-mcp: {msg}; moved to {} and starting a new database", moved.display());
+                eprintln!(
+                    "dart-network-mcp: {msg}; moved to {} and starting a new database",
+                    moved.display()
+                );
                 Self::open(database_path, data_dir, key)
             }
             other => other,
@@ -433,7 +484,10 @@ impl Store {
         )?;
         let n: i64 = db.query_row("SELECT COUNT(*) FROM retention", [], |r| r.get(0))?;
         if n == 0 {
-            db.execute("INSERT INTO retention(days) VALUES (?1)", [DEFAULT_RETENTION_DAYS])?;
+            db.execute(
+                "INSERT INTO retention(days) VALUES (?1)",
+                [DEFAULT_RETENTION_DAYS],
+            )?;
         }
         // Stores from before the cap kept 90 days of plaintext-era traffic.
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -444,7 +498,10 @@ impl Store {
             )?;
             db.execute_batch("PRAGMA user_version = 1")?;
         }
-        Ok(Store { db: Mutex::new(db), data_dir: data_dir.to_path_buf() })
+        Ok(Store {
+            db: Mutex::new(db),
+            data_dir: data_dir.to_path_buf(),
+        })
     }
 
     pub fn close(self) {}
@@ -499,8 +556,15 @@ impl Store {
                 format!("SELECT {SESSION_COLS} FROM sessions WHERE state = ?1 ORDER BY started_at"),
                 vec![state],
             ),
-            "all" => (format!("SELECT {SESSION_COLS} FROM sessions ORDER BY started_at"), vec![]),
-            _ => return Err(StoreError::Db(format!("invalid state {state:?}: must be live, history, or all"))),
+            "all" => (
+                format!("SELECT {SESSION_COLS} FROM sessions ORDER BY started_at"),
+                vec![],
+            ),
+            _ => {
+                return Err(StoreError::Db(format!(
+                    "invalid state {state:?}: must be live, history, or all"
+                )));
+            }
         };
         let db = self.conn();
         let mut stmt = db.prepare(&sql)?;
@@ -518,16 +582,20 @@ impl Store {
 
     /// Rows only (requests cascade); blobs go through `delete_session_files`.
     pub fn delete_session(&self, vm_uri: &str) -> Result<()> {
-        self.conn().execute("DELETE FROM sessions WHERE vm_uri = ?1", [vm_uri])?;
+        self.conn()
+            .execute("DELETE FROM sessions WHERE vm_uri = ?1", [vm_uri])?;
         Ok(())
     }
 
     pub fn retention_days(&self) -> Result<i64> {
-        Ok(self.conn().query_row("SELECT days FROM retention LIMIT 1", [], |r| r.get(0))?)
+        Ok(self
+            .conn()
+            .query_row("SELECT days FROM retention LIMIT 1", [], |r| r.get(0))?)
     }
 
     pub fn set_retention_days(&self, days: i64) -> Result<()> {
-        self.conn().execute("UPDATE retention SET days = ?1", [days])?;
+        self.conn()
+            .execute("UPDATE retention SET days = ?1", [days])?;
         Ok(())
     }
 
@@ -587,7 +655,13 @@ impl Store {
         Ok(())
     }
 
-    pub fn list_requests(&self, vm_uri: &str, f: &RequestFilter, limit: i64, offset: i64) -> Result<Vec<RequestRecord>> {
+    pub fn list_requests(
+        &self,
+        vm_uri: &str,
+        f: &RequestFilter,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<RequestRecord>> {
         let (where_sql, mut args) = filter_sql(vm_uri, f);
         args.push(rusqlite::types::Value::Integer(limit));
         args.push(rusqlite::types::Value::Integer(offset));
@@ -634,9 +708,14 @@ impl Store {
 
     /// BlobTrafficFiles.write: headers + bodies as encrypted blobs; paths are `blob:` keys.
     pub fn write_traffic(
-        &self, vm_uri: &str, request_id: &str, start_time: i64,
-        request_headers: &[(String, String)], response_headers: &[(String, String)],
-        request_body: Option<&[u8]>, response_body: Option<&[u8]>,
+        &self,
+        vm_uri: &str,
+        request_id: &str,
+        start_time: i64,
+        request_headers: &[(String, String)],
+        response_headers: &[(String, String)],
+        request_body: Option<&[u8]>,
+        response_body: Option<&[u8]>,
     ) -> Result<WrittenTraffic> {
         let stem = blob_stem(vm_uri, request_id, start_time);
         let headers_path = format!("{stem}.headers.json");
@@ -682,13 +761,18 @@ impl Store {
     }
 
     pub fn read_headers(&self, path: &str) -> HeaderMaps {
-        self.read_bytes(path).map(|b| parse_headers(&b)).unwrap_or_default()
+        self.read_bytes(path)
+            .map(|b| parse_headers(&b))
+            .unwrap_or_default()
     }
 
     pub fn delete_session_files(&self, vm_uri: &str) -> Result<()> {
         // sha256 hex keeps the prefix free of LIKE wildcards.
         let sha = sha_hex(vm_uri);
-        self.conn().execute("DELETE FROM blobs WHERE path LIKE ?1", [format!("{BLOB_PREFIX}{sha}/%")])?;
+        self.conn().execute(
+            "DELETE FROM blobs WHERE path LIKE ?1",
+            [format!("{BLOB_PREFIX}{sha}/%")],
+        )?;
         let legacy = self.data_dir.join("bodies").join(&sha);
         if is_real_dir(&legacy) {
             fs::remove_dir_all(&legacy)?;
@@ -698,13 +782,19 @@ impl Store {
 
     /// Only the tool's own `dart_network_mcp_*_<hash8>.{har,json}` files; user-named exports stay.
     pub fn delete_export_files(&self, vm_uri: &str) {
-        let Ok(entries) = fs::read_dir(self.data_dir.join("exports")) else { return };
+        let Ok(entries) = fs::read_dir(self.data_dir.join("exports")) else {
+            return;
+        };
         let hash8 = Self::export_hash8(vm_uri);
         let (har, json) = (format!("_{hash8}.har"), format!("_{hash8}.json"));
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let matches = name.starts_with("dart_network_mcp_") && (name.ends_with(&har) || name.ends_with(&json));
-            let is_file = entry.file_type().map(|t| t.is_file() || t.is_symlink()).unwrap_or(false);
+            let matches = name.starts_with("dart_network_mcp_")
+                && (name.ends_with(&har) || name.ends_with(&json));
+            let is_file = entry
+                .file_type()
+                .map(|t| t.is_file() || t.is_symlink())
+                .unwrap_or(false);
             if matches && is_file {
                 let _ = fs::remove_file(entry.path());
             }
@@ -722,7 +812,11 @@ impl Store {
             return true;
         }
         self.conn()
-            .query_row(&format!("SELECT 1 FROM requests WHERE {LEGACY_ROWS_WHERE} LIMIT 1"), [], |_| Ok(()))
+            .query_row(
+                &format!("SELECT 1 FROM requests WHERE {LEGACY_ROWS_WHERE} LIMIT 1"),
+                [],
+                |_| Ok(()),
+            )
             .optional()
             .map(|o| o.is_some())
             .unwrap_or(false)
@@ -804,12 +898,25 @@ impl Store {
         rows.collect()
     }
 
-    fn migrate_legacy_row(&self, db: &Connection, row: &LegacyRow, out: &mut Vec<LegacyCopy>) -> RowOutcome {
+    fn migrate_legacy_row(
+        &self,
+        db: &Connection,
+        row: &LegacyRow,
+        out: &mut Vec<LegacyCopy>,
+    ) -> RowOutcome {
         let stem = blob_stem(&row.vm_uri, &row.request_id, row.start_time);
         let columns: [(&'static str, &str, Option<&String>); 3] = [
             ("headers_path", "headers.json", Some(&row.headers_path)),
-            ("request_body_path", "request.body", row.request_body_path.as_ref()),
-            ("response_body_path", "response.body", row.response_body_path.as_ref()),
+            (
+                "request_body_path",
+                "request.body",
+                row.request_body_path.as_ref(),
+            ),
+            (
+                "response_body_path",
+                "response.body",
+                row.response_body_path.as_ref(),
+            ),
         ];
         let mut pending: Vec<LegacyCopy> = Vec::new();
         let (mut any_failed, mut any_missing) = (false, false);
@@ -823,7 +930,12 @@ impl Store {
                 continue;
             };
             match fs::read(&source) {
-                Ok(data) => pending.push(LegacyCopy { column, blob_path: format!("{stem}.{suffix}"), data, source }),
+                Ok(data) => pending.push(LegacyCopy {
+                    column,
+                    blob_path: format!("{stem}.{suffix}"),
+                    data,
+                    source,
+                }),
                 Err(_) => any_failed = true,
             }
         }
@@ -885,7 +997,9 @@ impl Store {
             let sql = format!(
                 "SELECT headers_path, request_body_path, response_body_path FROM requests WHERE {LEGACY_ROWS_WHERE}"
             );
-            let Ok(mut stmt) = db.prepare(&sql) else { return 0 };
+            let Ok(mut stmt) = db.prepare(&sql) else {
+                return 0;
+            };
             let Ok(rows) = stmt.query_map([], |r| {
                 Ok([r.get::<_, Option<String>>(0)?, r.get(1)?, r.get(2)?])
             }) else {
@@ -907,21 +1021,32 @@ impl Store {
         let mut dirs: Vec<PathBuf> = Vec::new();
         let mut stack = vec![bodies_dir.to_path_buf()];
         while let Some(dir) = stack.pop() {
-            let Ok(entries) = fs::read_dir(&dir) else { return deleted };
+            let Ok(entries) = fs::read_dir(&dir) else {
+                return deleted;
+            };
             for entry in entries.flatten() {
                 let path = normalize_abs(&entry.path());
                 let Ok(ft) = entry.file_type() else { continue };
                 if ft.is_dir() {
                     dirs.push(path.clone());
                     stack.push(path);
-                } else if ft.is_file() && !referenced.contains(&path) && delete_inside_bodies(&path, bodies_dir) {
+                } else if ft.is_file()
+                    && !referenced.contains(&path)
+                    && delete_inside_bodies(&path, bodies_dir)
+                {
                     deleted += 1;
                 }
             }
         }
         dirs.sort_by_key(|d| std::cmp::Reverse(d.as_os_str().len()));
-        for dir in dirs.iter().map(PathBuf::as_path).chain(std::iter::once(bodies_dir)) {
-            let empty = fs::read_dir(dir).map(|mut d| d.next().is_none()).unwrap_or(false);
+        for dir in dirs
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(std::iter::once(bodies_dir))
+        {
+            let empty = fs::read_dir(dir)
+                .map(|mut d| d.next().is_none())
+                .unwrap_or(false);
             if empty {
                 let _ = fs::remove_dir(dir);
             }
@@ -943,10 +1068,20 @@ mod tests {
         dir: TempDir,
     }
     impl Env {
-        fn new() -> Env { Env { dir: tempfile::tempdir().unwrap() } }
-        fn data(&self) -> &Path { self.dir.path() }
-        fn db(&self) -> PathBuf { self.dir.path().join("network.sqlite") }
-        fn open(&self) -> Store { Store::open(&self.db(), self.data(), &KEY).unwrap() }
+        fn new() -> Env {
+            Env {
+                dir: tempfile::tempdir().unwrap(),
+            }
+        }
+        fn data(&self) -> &Path {
+            self.dir.path()
+        }
+        fn db(&self) -> PathBuf {
+            self.dir.path().join("network.sqlite")
+        }
+        fn open(&self) -> Store {
+            Store::open(&self.db(), self.data(), &KEY).unwrap()
+        }
     }
 
     fn session(uri: &str, state: &str, started: i64) -> SessionRecord {
@@ -1002,7 +1137,9 @@ mod tests {
         let s = env.open();
         assert_eq!(s.get_session(VM).unwrap().unwrap().app_name, "app");
         s.close();
-        let err = Store::open(&env.db(), env.data(), &OTHER_KEY).err().unwrap();
+        let err = Store::open(&env.db(), env.data(), &OTHER_KEY)
+            .err()
+            .unwrap();
         assert!(matches!(err, StoreError::Key(_)), "{err:?}");
         // The file is left alone by a plain open.
         assert!(env.db().exists());
@@ -1021,7 +1158,8 @@ mod tests {
         let env = Env::new();
         {
             let db = Connection::open(env.db()).unwrap();
-            db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(())).unwrap();
+            db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))
+                .unwrap();
             db.execute_batch(
                 "CREATE TABLE sessions (vm_uri TEXT PRIMARY KEY, state TEXT NOT NULL, app_name TEXT NOT NULL,
                    isolate_ids TEXT NOT NULL, started_at INTEGER NOT NULL, disconnected_at INTEGER,
@@ -1033,7 +1171,10 @@ mod tests {
             .unwrap();
         }
         let s = env.open();
-        assert_eq!(s.get_session("ws://old").unwrap().unwrap().app_name, "legacy");
+        assert_eq!(
+            s.get_session("ws://old").unwrap().unwrap().app_name,
+            "legacy"
+        );
         assert_eq!(s.retention_days().unwrap(), DEFAULT_RETENTION_DAYS);
         s.close();
         assert!(!can_read_plaintext(&env.db()));
@@ -1073,10 +1214,20 @@ mod tests {
         s.upsert_session(&session("ws://b", "live", 2)).unwrap();
         s.upsert_session(&session("ws://a", "live", 1)).unwrap();
         let live = s.list_sessions("live").unwrap();
-        assert_eq!(live.iter().map(|x| x.vm_uri.as_str()).collect::<Vec<_>>(), ["ws://a", "ws://b"]);
+        assert_eq!(
+            live.iter().map(|x| x.vm_uri.as_str()).collect::<Vec<_>>(),
+            ["ws://a", "ws://b"]
+        );
         s.mark_history("ws://a", "closed", 100).unwrap();
         let a = s.get_session("ws://a").unwrap().unwrap();
-        assert_eq!((a.state.as_str(), a.disconnected_at, a.disconnect_reason.as_deref()), ("history", Some(100), Some("closed")));
+        assert_eq!(
+            (
+                a.state.as_str(),
+                a.disconnected_at,
+                a.disconnect_reason.as_deref()
+            ),
+            ("history", Some(100), Some("closed"))
+        );
         assert_eq!(s.list_sessions("history").unwrap().len(), 1);
         assert_eq!(s.list_sessions("all").unwrap().len(), 2);
         assert!(s.list_sessions("bogus").is_err());
@@ -1090,8 +1241,15 @@ mod tests {
         s.upsert_session(&session("ws://a", "live", 1)).unwrap();
         s.mark_history("ws://a", "x", 1_000).unwrap();
         let day = 86_400_000_000i64;
-        assert!(s.history_vm_uris_past_retention(1_000 + 7 * day - 1).unwrap().is_empty());
-        assert_eq!(s.history_vm_uris_past_retention(1_000 + 7 * day).unwrap(), ["ws://a"]);
+        assert!(
+            s.history_vm_uris_past_retention(1_000 + 7 * day - 1)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            s.history_vm_uris_past_retention(1_000 + 7 * day).unwrap(),
+            ["ws://a"]
+        );
     }
 
     #[test]
@@ -1110,18 +1268,35 @@ mod tests {
             s.upsert_request(r).unwrap();
         }
         let all = RequestFilter::default();
-        let ids: Vec<_> = s.list_requests(VM, &all, 50, 0).unwrap().into_iter().map(|r| r.request_id).collect();
+        let ids: Vec<_> = s
+            .list_requests(VM, &all, 50, 0)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.request_id)
+            .collect();
         assert_eq!(ids, ["b", "a", "c"]);
         assert_eq!(s.list_requests(VM, &all, 1, 1).unwrap()[0].request_id, "a");
         assert_eq!(s.count_requests(VM, &all).unwrap(), 3);
-        let post = RequestFilter { method: Some("POST".into()), ..Default::default() };
+        let post = RequestFilter {
+            method: Some("POST".into()),
+            ..Default::default()
+        };
         assert_eq!(s.count_requests(VM, &post).unwrap(), 1);
-        let st = RequestFilter { status: Some(200), ..Default::default() };
+        let st = RequestFilter {
+            status: Some(200),
+            ..Default::default()
+        };
         assert_eq!(s.count_requests(VM, &st).unwrap(), 2);
         // `%` and `_` are literals, not wildcards.
-        let like = RequestFilter { url_contains: Some("100%_done".into()), ..Default::default() };
+        let like = RequestFilter {
+            url_contains: Some("100%_done".into()),
+            ..Default::default()
+        };
         assert_eq!(s.count_requests(VM, &like).unwrap(), 1);
-        let wild = RequestFilter { url_contains: Some("100__one".into()), ..Default::default() };
+        let wild = RequestFilter {
+            url_contains: Some("100__one".into()),
+            ..Default::default()
+        };
         assert_eq!(s.count_requests(VM, &wild).unwrap(), 0);
         assert!(s.is_settled(VM, "a", 10));
         assert!(!s.is_settled(VM, "b", 5));
@@ -1131,7 +1306,10 @@ mod tests {
         let mut a2 = a.clone();
         a2.status_code = Some(404);
         s.upsert_request(&a2).unwrap();
-        assert_eq!(s.find_by_request_id(VM, "a").unwrap()[0].status_code, Some(404));
+        assert_eq!(
+            s.find_by_request_id(VM, "a").unwrap()[0].status_code,
+            Some(404)
+        );
         s.delete_session(VM).unwrap();
         assert_eq!(s.count_requests(VM, &all).unwrap(), 0);
     }
@@ -1141,19 +1319,46 @@ mod tests {
         let env = Env::new();
         let s = env.open();
         let w = s
-            .write_traffic(VM, "r1", 10, &map("a", "1"), &map("b", "2"), Some(b"REQ"), Some(&[]))
+            .write_traffic(
+                VM,
+                "r1",
+                10,
+                &map("a", "1"),
+                &map("b", "2"),
+                Some(b"REQ"),
+                Some(&[]),
+            )
             .unwrap();
         let stem = format!("blob:{}/10_{}", sha_hex(VM), sha_hex("r1"));
         assert_eq!(w.headers_path, format!("{stem}.headers.json"));
-        assert_eq!(w.request_body_path.as_deref(), Some(format!("{stem}.request.body").as_str()));
-        assert_eq!(w.response_body_path.as_deref(), Some(format!("{stem}.response.body").as_str()));
+        assert_eq!(
+            w.request_body_path.as_deref(),
+            Some(format!("{stem}.request.body").as_str())
+        );
+        assert_eq!(
+            w.response_body_path.as_deref(),
+            Some(format!("{stem}.response.body").as_str())
+        );
         assert_eq!((w.request_body_size, w.response_body_size), (3, 0));
-        assert_eq!(s.read_bytes(w.request_body_path.as_ref().unwrap()).unwrap(), b"REQ");
-        assert_eq!(s.read_bytes(w.response_body_path.as_ref().unwrap()).unwrap(), Vec::<u8>::new());
+        assert_eq!(
+            s.read_bytes(w.request_body_path.as_ref().unwrap()).unwrap(),
+            b"REQ"
+        );
+        assert_eq!(
+            s.read_bytes(w.response_body_path.as_ref().unwrap())
+                .unwrap(),
+            Vec::<u8>::new()
+        );
         let raw = String::from_utf8(s.read_bytes(&w.headers_path).unwrap()).unwrap();
-        assert_eq!(raw, r#"{"requestHeaders":{"a":"1"},"responseHeaders":{"b":"2"}}"#);
+        assert_eq!(
+            raw,
+            r#"{"requestHeaders":{"a":"1"},"responseHeaders":{"b":"2"}}"#
+        );
         let h = s.read_headers(&w.headers_path);
-        assert_eq!((h.request_headers, h.response_headers), (map("a", "1"), map("b", "2")));
+        assert_eq!(
+            (h.request_headers, h.response_headers),
+            (map("a", "1"), map("b", "2"))
+        );
         let none = s.write_traffic(VM, "r2", 10, &[], &[], None, None).unwrap();
         assert!(none.request_body_path.is_none() && none.response_body_path.is_none());
         assert!(s.read_bytes("blob:missing").is_none());
@@ -1167,7 +1372,9 @@ mod tests {
     fn other_sessions_blobs_survive_delete_session_files() {
         let env = Env::new();
         let s = env.open();
-        let keep = s.write_traffic("ws://other", "r", 1, &[], &[], None, None).unwrap();
+        let keep = s
+            .write_traffic("ws://other", "r", 1, &[], &[], None, None)
+            .unwrap();
         s.write_traffic(VM, "r", 1, &[], &[], None, None).unwrap();
         s.delete_session_files(VM).unwrap();
         assert!(s.read_bytes(&keep.headers_path).is_some());
@@ -1192,12 +1399,19 @@ mod tests {
         let doc = br#"{"requestHeaders":{"a":"1"},"responseHeaders":{"b":2}}"#;
         fs::write(&f, doc).unwrap();
         assert_eq!(s.read_bytes(f.to_str().unwrap()).unwrap(), doc);
-        assert!(s.read_headers(f.to_str().unwrap()).request_headers.is_empty());
+        assert!(
+            s.read_headers(f.to_str().unwrap())
+                .request_headers
+                .is_empty()
+        );
         fs::write(&f, br#"{"requestHeaders":{"a":"1"}}"#).unwrap();
         let h = s.read_headers(f.to_str().unwrap());
         assert_eq!(h.request_headers, map("a", "1"));
         assert!(h.response_headers.is_empty());
-        assert!(s.read_bytes(env.data().join("nope").to_str().unwrap()).is_none());
+        assert!(
+            s.read_bytes(env.data().join("nope").to_str().unwrap())
+                .is_none()
+        );
     }
 
     #[test]
@@ -1212,7 +1426,10 @@ mod tests {
         let dir = env.data().join("exports");
         fs::create_dir_all(&dir).unwrap();
         let h = Store::export_hash8(VM);
-        let mine = [format!("dart_network_mcp_1_{h}.har"), format!("dart_network_mcp_2_{h}.json")];
+        let mine = [
+            format!("dart_network_mcp_1_{h}.har"),
+            format!("dart_network_mcp_2_{h}.json"),
+        ];
         let keep = [
             format!("checkout_{h}.har"),
             format!("dart_network_mcp_1_{h}.txt"),
@@ -1264,7 +1481,11 @@ mod tests {
             if let Ok(rd) = fs::read_dir(d) {
                 for e in rd.flatten() {
                     let p = e.path();
-                    if p.is_dir() { walk(&p, out) } else { out.push(p) }
+                    if p.is_dir() {
+                        walk(&p, out)
+                    } else {
+                        out.push(p)
+                    }
                 }
             }
         }
@@ -1281,18 +1502,38 @@ mod tests {
         make_legacy(&env, &s, "r1", 10);
         assert!(s.has_legacy_files());
         let rep = s.migrate_legacy_files(200);
-        assert_eq!(rep, LegacyMigrationReport { migrated: 1, failed: 0, missing: 0, orphans_deleted: 0 });
+        assert_eq!(
+            rep,
+            LegacyMigrationReport {
+                migrated: 1,
+                failed: 0,
+                missing: 0,
+                orphans_deleted: 0
+            }
+        );
         let row = s.find_by_request_id(VM, "r1").unwrap().remove(0);
         let stem = format!("blob:{}/10_{}", sha_hex(VM), sha_hex("r1"));
         assert_eq!(row.headers_path, format!("{stem}.headers.json"));
-        assert_eq!(row.request_body_path.unwrap(), format!("{stem}.request.body"));
-        assert_eq!(s.read_bytes(&row.response_body_path.unwrap()).unwrap(), b"RES-r1");
-        assert_eq!(s.read_headers(&row.headers_path).request_headers, map("x-req", "rq-r1"));
+        assert_eq!(
+            row.request_body_path.unwrap(),
+            format!("{stem}.request.body")
+        );
+        assert_eq!(
+            s.read_bytes(&row.response_body_path.unwrap()).unwrap(),
+            b"RES-r1"
+        );
+        assert_eq!(
+            s.read_headers(&row.headers_path).request_headers,
+            map("x-req", "rq-r1")
+        );
         assert_eq!((row.status_code, row.request_body_size), (Some(200), 7));
         assert!(files_under_bodies(&env).is_empty());
         assert!(!env.data().join("bodies").exists());
         assert!(!s.has_legacy_files());
-        assert_eq!(s.migrate_legacy_files(200), LegacyMigrationReport::default());
+        assert_eq!(
+            s.migrate_legacy_files(200),
+            LegacyMigrationReport::default()
+        );
     }
 
     #[test]
@@ -1313,11 +1554,20 @@ mod tests {
         let env = Env::new();
         let s = env.open();
         s.upsert_session(&session(VM, "live", 1)).unwrap();
-        let w = s.write_traffic(VM, "r1", 10, &map("a", "1"), &[], None, None).unwrap();
-        s.upsert_request(&request("r1", 10, &w.headers_path)).unwrap();
+        let w = s
+            .write_traffic(VM, "r1", 10, &map("a", "1"), &[], None, None)
+            .unwrap();
+        s.upsert_request(&request("r1", 10, &w.headers_path))
+            .unwrap();
         assert!(!s.has_legacy_files());
-        assert_eq!(s.migrate_legacy_files(200), LegacyMigrationReport::default());
-        assert_eq!(s.find_by_request_id(VM, "r1").unwrap()[0].headers_path, w.headers_path);
+        assert_eq!(
+            s.migrate_legacy_files(200),
+            LegacyMigrationReport::default()
+        );
+        assert_eq!(
+            s.find_by_request_id(VM, "r1").unwrap()[0].headers_path,
+            w.headers_path
+        );
     }
 
     #[test]
@@ -1333,7 +1583,11 @@ mod tests {
         let row = s.find_by_request_id(VM, "gone").unwrap().remove(0);
         assert_eq!(row.response_body_path.as_deref(), gone.res.to_str());
         assert!(gone.headers.exists() && gone.req.exists());
-        assert!(s.find_by_request_id(VM, "ok").unwrap()[0].headers_path.starts_with("blob:"));
+        assert!(
+            s.find_by_request_id(VM, "ok").unwrap()[0]
+                .headers_path
+                .starts_with("blob:")
+        );
     }
 
     #[cfg(unix)]
@@ -1352,7 +1606,12 @@ mod tests {
         fs::set_permissions(&l.res, fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!((rep.failed, rep.migrated), (1, 0));
         assert!(l.res.exists());
-        assert_eq!(s.find_by_request_id(VM, "locked").unwrap()[0].response_body_path.as_deref(), l.res.to_str());
+        assert_eq!(
+            s.find_by_request_id(VM, "locked").unwrap()[0]
+                .response_body_path
+                .as_deref(),
+            l.res.to_str()
+        );
     }
 
     #[test]
@@ -1390,7 +1649,10 @@ mod tests {
         let rep = s.migrate_legacy_files(200);
         assert_eq!(rep.migrated, 1);
         let row = s.find_by_request_id(VM, "r1").unwrap().remove(0);
-        assert_eq!(s.read_bytes(&row.response_body_path.unwrap()).unwrap(), b"OUTSIDE");
+        assert_eq!(
+            s.read_bytes(&row.response_body_path.unwrap()).unwrap(),
+            b"OUTSIDE"
+        );
         assert_eq!(fs::read_to_string(&f).unwrap(), "OUTSIDE");
     }
 

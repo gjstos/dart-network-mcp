@@ -1,9 +1,9 @@
 //! JSON-RPC 2.0 client over a websocket, used for both the Dart VM service and the DTD.
 use futures_util::{SinkExt, StreamExt};
-use serde::de::DeserializeOwned;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -98,10 +98,13 @@ impl VmClient {
             // Library defaults are 128 KiB each way per socket; with dozens of apps that alone is megabytes.
             .read_buffer_size(16 << 10)
             .write_buffer_size(0);
-        let (ws, _) = tokio::time::timeout(connect_timeout, connect_async_with_config(url, Some(cfg), false))
-            .await
-            .map_err(|_| "connect timeout".to_string())?
-            .map_err(|e| e.to_string())?;
+        let (ws, _) = tokio::time::timeout(
+            connect_timeout,
+            connect_async_with_config(url, Some(cfg), false),
+        )
+        .await
+        .map_err(|_| "connect timeout".to_string())?
+        .map_err(|e| e.to_string())?;
         let (mut sink, mut stream) = ws.split();
         let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
         let (ev_tx, ev_rx) = mpsc::unbounded_channel::<Notification>();
@@ -120,12 +123,19 @@ impl VmClient {
         let reader = tokio::spawn(async move {
             while let Some(Ok(msg)) = stream.next().await {
                 let Message::Text(t) = msg else { continue };
-                let Ok(head) = serde_json::from_str::<Head>(t.as_str()) else { continue };
+                let Ok(head) = serde_json::from_str::<Head>(t.as_str()) else {
+                    continue;
+                };
                 if let Some(method) = head.method {
-                    let _ = ev_tx.send(Notification { method, params: head.params });
+                    let _ = ev_tx.send(Notification {
+                        method,
+                        params: head.params,
+                    });
                     continue;
                 }
-                let Some(id) = head.id.as_ref().and_then(Value::as_u64) else { continue };
+                let Some(id) = head.id.as_ref().and_then(Value::as_u64) else {
+                    continue;
+                };
                 if let Some(s) = p2.lock().unwrap().remove(&id) {
                     let _ = s.send(t);
                 }
@@ -190,13 +200,24 @@ impl VmClient {
         }
     }
 
-    pub async fn call<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T, RpcError> {
+    pub async fn call<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<T, RpcError> {
         let text = self.request(method, params).await?;
-        let reply: Reply<T> = serde_json::from_str(text.as_str()).map_err(|e| RpcError::Parse(format!("{method}: {e}")))?;
+        let reply: Reply<T> = serde_json::from_str(text.as_str())
+            .map_err(|e| RpcError::Parse(format!("{method}: {e}")))?;
         if let Some(e) = reply.error {
-            return Err(RpcError::Remote(format!("{} {}", e.code.unwrap_or(0), e.message.unwrap_or_default()).trim().to_string()));
+            return Err(RpcError::Remote(
+                format!("{} {}", e.code.unwrap_or(0), e.message.unwrap_or_default())
+                    .trim()
+                    .to_string(),
+            ));
         }
-        reply.result.ok_or_else(|| RpcError::Parse(format!("{method}: empty result")))
+        reply
+            .result
+            .ok_or_else(|| RpcError::Parse(format!("{method}: empty result")))
     }
 }
 
@@ -227,10 +248,14 @@ mod tests {
                         let reply = match m["method"].as_str().unwrap() {
                             "slow" => continue,
                             "boom" => break,
-                            "err" => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"nope"}}),
+                            "err" => {
+                                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"nope"}})
+                            }
                             "event" => {
                                 let ev = json!({"jsonrpc":"2.0","method":"streamNotify","params":{"streamId":"Isolate","event":{"kind":"IsolateStart","isolate":{"id":"isolates/9"}}}});
-                                sink.send(Message::Text(ev.to_string().into())).await.unwrap();
+                                sink.send(Message::Text(ev.to_string().into()))
+                                    .await
+                                    .unwrap();
                                 json!({"jsonrpc":"2.0","id":id,"result":{"type":"Success"}})
                             }
                             "big" => {
@@ -239,7 +264,9 @@ mod tests {
                             }
                             _ => json!({"jsonrpc":"2.0","id":id,"result":{"echo":m["params"]}}),
                         };
-                        sink.send(Message::Text(reply.to_string().into())).await.unwrap();
+                        sink.send(Message::Text(reply.to_string().into()))
+                            .await
+                            .unwrap();
                     }
                 });
             }
@@ -267,14 +294,26 @@ mod tests {
     async fn remote_error_is_not_a_closed_socket() {
         let c = VmClient::connect(&server().await).await.unwrap();
         let e = c.call::<Value>("err", json!({})).await.unwrap_err();
-        assert!(matches!(e, RpcError::Remote(ref m) if m.contains("nope")), "{e:?}");
+        assert!(
+            matches!(e, RpcError::Remote(ref m) if m.contains("nope")),
+            "{e:?}"
+        );
         assert!(!c.is_closed());
     }
 
     #[tokio::test]
     async fn unanswered_call_times_out_without_closing() {
-        let c = VmClient::connect_with(&server().await, Duration::from_millis(150), Duration::from_secs(2)).await.unwrap();
-        assert_eq!(c.call::<Value>("slow", json!({})).await.unwrap_err(), RpcError::Timeout);
+        let c = VmClient::connect_with(
+            &server().await,
+            Duration::from_millis(150),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            c.call::<Value>("slow", json!({})).await.unwrap_err(),
+            RpcError::Timeout
+        );
         assert!(!c.is_closed());
         assert!(c.call::<Echo>("m", json!({})).await.is_ok());
     }
@@ -284,8 +323,13 @@ mod tests {
         let c = VmClient::connect(&server().await).await.unwrap();
         let e = c.call::<Value>("boom", json!({})).await.unwrap_err();
         assert_eq!(e, RpcError::Closed);
-        tokio::time::timeout(Duration::from_secs(2), c.wait_closed()).await.unwrap();
-        assert_eq!(c.call::<Value>("m", json!({})).await.unwrap_err(), RpcError::Closed);
+        tokio::time::timeout(Duration::from_secs(2), c.wait_closed())
+            .await
+            .unwrap();
+        assert_eq!(
+            c.call::<Value>("m", json!({})).await.unwrap_err(),
+            RpcError::Closed
+        );
     }
 
     #[tokio::test]
@@ -317,7 +361,10 @@ mod tests {
         let c = VmClient::connect(&server().await).await.unwrap();
         c.close();
         assert!(c.is_closed());
-        assert_eq!(c.call::<Value>("m", json!({})).await.unwrap_err(), RpcError::Closed);
+        assert_eq!(
+            c.call::<Value>("m", json!({})).await.unwrap_err(),
+            RpcError::Closed
+        );
     }
 
     #[tokio::test]
@@ -325,6 +372,10 @@ mod tests {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
         drop(l);
-        assert!(VmClient::connect(&format!("ws://127.0.0.1:{port}/ws")).await.is_err());
+        assert!(
+            VmClient::connect(&format!("ws://127.0.0.1:{port}/ws"))
+                .await
+                .is_err()
+        );
     }
 }

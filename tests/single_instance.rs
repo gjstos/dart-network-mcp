@@ -1,6 +1,6 @@
 //! Black-box checks of the one-daemon-per-data-dir contract; every process here is started by the test.
 #![cfg(unix)]
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,10 @@ impl Env {
     fn new() -> Env {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::create_dir(tmp.path().join("home")).unwrap();
-        Env { tmp, clients: Vec::new() }
+        Env {
+            tmp,
+            clients: Vec::new(),
+        }
     }
 
     fn data(&self) -> PathBuf {
@@ -59,7 +62,10 @@ impl Env {
             }
         });
         self.clients.push(child);
-        Client { stdin: Some(stdin), lines: rx }
+        Client {
+            stdin: Some(stdin),
+            lines: rx,
+        }
     }
 
     fn pids_of_clients(&self) -> Vec<u32> {
@@ -74,10 +80,10 @@ impl Drop for Env {
             let _ = c.wait();
         }
         // The daemon is a detached grandchild started by our proxies, under this temp data dir only.
-        if let Some(pid) = self.daemon_json().and_then(|j| j["pid"].as_u64()) {
-            if alive(pid as u32) {
-                unsafe { libc::kill(pid as i32, libc::SIGKILL) };
-            }
+        if let Some(pid) = self.daemon_json().and_then(|j| j["pid"].as_u64())
+            && alive(pid as u32)
+        {
+            unsafe { libc::kill(pid as i32, libc::SIGKILL) };
         }
     }
 }
@@ -126,7 +132,9 @@ fn wait_for(limit: Duration, mut cond: impl FnMut() -> bool) -> bool {
 }
 
 fn daemon_pid(env: &Env) -> u32 {
-    env.daemon_json().expect("daemon.json")["pid"].as_u64().unwrap() as u32
+    env.daemon_json().expect("daemon.json")["pid"]
+        .as_u64()
+        .unwrap() as u32
 }
 
 /// Sends one handshake line and returns whatever the daemon answers before closing.
@@ -156,7 +164,10 @@ fn two_proxies_share_one_daemon() {
     assert!(!env.pids_of_clients().contains(&pid));
     std::thread::sleep(Duration::from_millis(1200));
     assert_eq!(daemon_pid(&env), pid);
-    assert!(alive(pid), "daemon outlives the idle timer while clients are connected");
+    assert!(
+        alive(pid),
+        "daemon outlives the idle timer while clients are connected"
+    );
 }
 
 #[test]
@@ -165,7 +176,10 @@ fn daemon_json_is_private() {
     let mut env = Env::new();
     let mut a = env.start();
     a.request(1, "initialize");
-    let mode = std::fs::metadata(env.data().join("daemon.json")).unwrap().permissions().mode();
+    let mode = std::fs::metadata(env.data().join("daemon.json"))
+        .unwrap()
+        .permissions()
+        .mode();
     assert_eq!(mode & 0o777, 0o600);
 }
 
@@ -176,7 +190,10 @@ fn daemon_exits_after_last_client() {
     a.request(1, "initialize");
     let pid = daemon_pid(&env);
     a.close();
-    assert!(wait_for(Duration::from_secs(10), || !alive(pid)), "daemon still alive after idle exit");
+    assert!(
+        wait_for(Duration::from_secs(10), || !alive(pid)),
+        "daemon still alive after idle exit"
+    );
     assert!(env.daemon_json().is_none(), "daemon.json removed on exit");
 }
 
@@ -186,7 +203,11 @@ fn shutdown_needs_the_rust_runtime_marker() {
     let mut a = env.start();
     a.request(1, "initialize");
     let info = env.daemon_json().unwrap();
-    let (port, token, pid) = (info["port"].as_u64().unwrap(), info["token"].clone(), daemon_pid(&env));
+    let (port, token, pid) = (
+        info["port"].as_u64().unwrap(),
+        info["token"].clone(),
+        daemon_pid(&env),
+    );
 
     // What an old Dart proxy sends on a build mismatch.
     let reply = raw_hello(port, json!({"token": token, "shutdown": true}));
@@ -195,7 +216,10 @@ fn shutdown_needs_the_rust_runtime_marker() {
     assert!(alive(pid));
     assert_eq!(a.request(2, "ping")["result"], json!({}));
 
-    let reply = raw_hello(port, json!({"token": token, "shutdown": true, "runtime": "rust"}));
+    let reply = raw_hello(
+        port,
+        json!({"token": token, "shutdown": true, "runtime": "rust"}),
+    );
     assert_eq!(reply.trim(), r#"{"ok":true}"#);
     assert!(wait_for(Duration::from_secs(10), || !alive(pid)));
 }
@@ -207,8 +231,14 @@ fn wrong_token_closes_without_reply_and_stale_build_gets_the_daemon_build() {
     a.request(1, "initialize");
     let info = env.daemon_json().unwrap();
     let port = info["port"].as_u64().unwrap();
-    assert_eq!(raw_hello(port, json!({"token": "nope", "build": info["build"]})), "");
-    let reply: Value = serde_json::from_str(raw_hello(port, json!({"token": info["token"], "build": "1-2"})).trim()).unwrap();
+    assert_eq!(
+        raw_hello(port, json!({"token": "nope", "build": info["build"]})),
+        ""
+    );
+    let reply: Value = serde_json::from_str(
+        raw_hello(port, json!({"token": info["token"], "build": "1-2"})).trim(),
+    )
+    .unwrap();
     assert_eq!(reply, json!({"ok": false, "build": info["build"]}));
 }
 
@@ -218,10 +248,19 @@ fn sleeper() -> &'static Path {
     &BIN.get_or_init(|| {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("sleeper.rs");
-        std::fs::write(&src, "fn main() { std::thread::sleep(std::time::Duration::from_secs(300)); }").unwrap();
+        std::fs::write(
+            &src,
+            "fn main() { std::thread::sleep(std::time::Duration::from_secs(300)); }",
+        )
+        .unwrap();
         let out = dir.path().join("sleeper");
         let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
-        let st = Command::new(rustc).arg(&src).arg("-o").arg(&out).status().unwrap();
+        let st = Command::new(rustc)
+            .arg(&src)
+            .arg("-o")
+            .arg(&out)
+            .status()
+            .unwrap();
         assert!(st.success());
         (dir, out)
     })
@@ -264,7 +303,10 @@ fn takeover_stops_the_registered_legacy_daemon_and_nothing_else() {
 
     let status = takeover_cmd(&env, &bin).status().unwrap();
     assert!(status.success());
-    assert!(legacy.try_wait().unwrap().is_some(), "legacy daemon should be gone");
+    assert!(
+        legacy.try_wait().unwrap().is_some(),
+        "legacy daemon should be gone"
+    );
     assert!(env.daemon_json().is_none(), "stale registration removed");
     assert!(other_dir.try_wait().unwrap().is_none());
     assert!(bystander.try_wait().unwrap().is_none());
@@ -288,9 +330,14 @@ fn takeover_ignores_a_registered_pid_that_is_not_the_mcp() {
     let env = Env::new();
     let mut other = Command::new(sleeper()).spawn().unwrap();
     write_legacy_daemon_json(&env, other.id());
-    let status = takeover_cmd(&env, Path::new("/nonexistent/dart_network_mcp")).status().unwrap();
+    let status = takeover_cmd(&env, Path::new("/nonexistent/dart_network_mcp"))
+        .status()
+        .unwrap();
     assert!(status.success());
-    assert!(other.try_wait().unwrap().is_none(), "reused pid must survive");
+    assert!(
+        other.try_wait().unwrap().is_none(),
+        "reused pid must survive"
+    );
     assert!(env.daemon_json().is_none());
     let _ = other.kill();
     let _ = other.wait();

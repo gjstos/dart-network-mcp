@@ -1,5 +1,5 @@
 //! curl command in Chrome "Copy as cURL (bash)" style; port of Dart `curl_export.dart`.
-use crate::har::{dart_utf8_decode, ExportableRequest};
+use crate::har::{ExportableRequest, dart_utf8_decode};
 
 pub fn build_curl(
     r: &ExportableRequest,
@@ -9,7 +9,10 @@ pub fn build_curl(
     multiline: bool,
 ) -> String {
     let mut parts: Vec<String> = vec![quote(&r.uri)];
-    let body = r.request_body.as_deref().filter(|b| include_body && !b.is_empty());
+    let body = r
+        .request_body
+        .as_deref()
+        .filter(|b| include_body && !b.is_empty());
     let has_body = body.is_some();
     let method = r.method.to_uppercase();
     if method == "HEAD" {
@@ -31,7 +34,10 @@ pub fn build_curl(
     if accepts_compression(&r.request_headers) {
         parts.push("--compressed".into());
     }
-    format!("curl {}", parts.join(if multiline { " \\\n  " } else { " " }))
+    format!(
+        "curl {}",
+        parts.join(if multiline { " \\\n  " } else { " " })
+    )
 }
 
 fn is_noise(name: &str) -> bool {
@@ -39,7 +45,12 @@ fn is_noise(name: &str) -> bool {
     l.starts_with("sec-")
         || matches!(
             l.as_str(),
-            "content-length" | "host" | "connection" | "user-agent" | "accept-encoding" | "accept-language"
+            "content-length"
+                | "host"
+                | "connection"
+                | "user-agent"
+                | "accept-encoding"
+                | "accept-language"
         )
 }
 
@@ -47,7 +58,11 @@ fn accepts_compression(headers: &[(String, String)]) -> bool {
     headers
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("accept-encoding"))
-        .is_some_and(|(_, v)| ["gzip", "br", "deflate", "zstd"].iter().any(|t| v.contains(t)))
+        .is_some_and(|(_, v)| {
+            ["gzip", "br", "deflate", "zstd"]
+                .iter()
+                .any(|t| v.contains(t))
+        })
 }
 
 fn data_flag(body: &[u8]) -> String {
@@ -112,19 +127,32 @@ mod tests {
     #[test]
     fn post_body_no_x_flag_and_noise_dropped() {
         let c = build_curl(&req("POST", Some(b"{\"a\":1}")), true, true, true, false);
-        assert_eq!(c, "curl 'https://e.com/a' -H 'x-a: it'\\''s' --data-raw '{\"a\":1}' --compressed");
+        assert_eq!(
+            c,
+            "curl 'https://e.com/a' -H 'x-a: it'\\''s' --data-raw '{\"a\":1}' --compressed"
+        );
     }
 
     #[test]
     fn put_gets_x_and_head_gets_flag() {
-        assert!(build_curl(&req("put", Some(b"x")), true, false, false, false).contains("-X 'PUT'"));
+        assert!(
+            build_curl(&req("put", Some(b"x")), true, false, false, false).contains("-X 'PUT'")
+        );
         assert!(build_curl(&req("HEAD", None), true, false, false, false).contains("--head"));
-        assert!(build_curl(&req("GET", Some(b"x")), true, false, false, false).contains("-X 'GET'"));
+        assert!(
+            build_curl(&req("GET", Some(b"x")), true, false, false, false).contains("-X 'GET'")
+        );
     }
 
     #[test]
     fn binary_body_uses_ansi_c() {
-        let c = build_curl(&req("POST", Some(&[0xff, b'a', b'\n'])), true, false, false, false);
+        let c = build_curl(
+            &req("POST", Some(&[0xff, b'a', b'\n'])),
+            true,
+            false,
+            false,
+            false,
+        );
         assert!(c.contains("--data-binary $'\\xffa\\n'"), "{c}");
     }
 

@@ -4,14 +4,15 @@ use dnm::core::Core;
 use dnm::manager::Manager;
 use dnm::store::{RequestRecord, SessionRecord, Store};
 use dnm::tools::{call_tool, sweep_retention_at, tool_list};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 const VM: &str = "ws://127.0.0.1:8181/abc=/ws";
 
 fn setup() -> (tempfile::TempDir, Core) {
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(Store::open(&dir.path().join("network.sqlite"), dir.path(), &[7u8; 32]).unwrap());
+    let store =
+        Arc::new(Store::open(&dir.path().join("network.sqlite"), dir.path(), &[7u8; 32]).unwrap());
     store
         .upsert_session(&SessionRecord {
             vm_uri: VM.into(),
@@ -24,13 +25,20 @@ fn setup() -> (tempfile::TempDir, Core) {
             http_profile_available: true,
         })
         .unwrap();
-    let core = Core { manager: std::sync::Arc::new(Manager::new(store.clone())), store, data_dir: dir.path().to_path_buf() };
+    let core = Core {
+        manager: std::sync::Arc::new(Manager::new(store.clone())),
+        store,
+        data_dir: dir.path().to_path_buf(),
+    };
     (dir, core)
 }
 
 fn seed(core: &Core, id: &str, start: i64, req: Option<&[u8]>, res: Option<&[u8]>) {
     let headers = vec![("content-type".to_string(), "text/plain".to_string())];
-    let w = core.store.write_traffic(VM, id, start, &headers, &[], req, res).unwrap();
+    let w = core
+        .store
+        .write_traffic(VM, id, start, &headers, &[], req, res)
+        .unwrap();
     core.store
         .upsert_request(&RequestRecord {
             vm_uri: VM.into(),
@@ -78,12 +86,19 @@ async fn small_body_is_inline_and_large_one_is_chunked() {
     let (_d, core) = setup();
     let body = bytes(100_001);
     seed(&core, "1", 10, None, Some(&body));
-    let r = call(&core, "get_request", json!({"vmUri": VM, "requestId": "1", "responseBodyOffset": 90_000})).await;
+    let r = call(
+        &core,
+        "get_request",
+        json!({"vmUri": VM, "requestId": "1", "responseBodyOffset": 90_000}),
+    )
+    .await;
     let q = &r["request"];
     assert!(q.get("responseBody").is_none());
     assert_eq!(q["responseBodyOffset"], 90_000);
     assert!(q["responseBodyNextOffset"].is_null());
-    let chunk = base64::engine::general_purpose::STANDARD.decode(q["responseBodyChunk"].as_str().unwrap()).unwrap();
+    let chunk = base64::engine::general_purpose::STANDARD
+        .decode(q["responseBodyChunk"].as_str().unwrap())
+        .unwrap();
     assert_eq!(chunk, body[90_000..]);
 }
 
@@ -95,7 +110,12 @@ async fn history_needs_flag_and_error_is_flagged() {
     assert_eq!(r["isError"], true);
     let body: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(body["error"]["code"], "history_requires_flag");
-    let ok = call(&core, "list_requests", json!({"vmUri": VM, "includeHistory": true})).await;
+    let ok = call(
+        &core,
+        "list_requests",
+        json!({"vmUri": VM, "includeHistory": true}),
+    )
+    .await;
     assert_eq!(ok["state"], "history");
 }
 
@@ -106,8 +126,20 @@ async fn list_requests_pages() {
         seed(&core, &i.to_string(), 10 + i, None, None);
     }
     let r = call(&core, "list_requests", json!({"vmUri": VM, "limit": 2})).await;
-    assert_eq!((r["total"].clone(), r["limit"].clone(), r["nextOffset"].clone()), (json!(3), json!(2), json!(2)));
-    let r = call(&core, "list_requests", json!({"vmUri": VM, "limit": 2, "offset": 2})).await;
+    assert_eq!(
+        (
+            r["total"].clone(),
+            r["limit"].clone(),
+            r["nextOffset"].clone()
+        ),
+        (json!(3), json!(2), json!(2))
+    );
+    let r = call(
+        &core,
+        "list_requests",
+        json!({"vmUri": VM, "limit": 2, "offset": 2}),
+    )
+    .await;
     assert!(r["nextOffset"].is_null());
     assert_eq!(r["requests"][0]["durationMs"], 5);
 }
@@ -116,7 +148,12 @@ async fn list_requests_pages() {
 async fn curl_omits_oversized_body_and_reports_missing() {
     let (_d, core) = setup();
     seed(&core, "1", 10, Some(&bytes(100_001)), None);
-    let r = call(&core, "get_curl", json!({"vmUri": VM, "requests": [{"requestId": "1"}, {"requestId": "nope"}]})).await;
+    let r = call(
+        &core,
+        "get_curl",
+        json!({"vmUri": VM, "requests": [{"requestId": "1"}, {"requestId": "nope"}]}),
+    )
+    .await;
     assert_eq!(r["curls"][0]["bodyOmitted"], true);
     assert!(!r["curls"][0]["curl"].as_str().unwrap().contains("--data"));
     assert_eq!(r["errors"][0]["code"], "request_not_found");
@@ -136,7 +173,10 @@ async fn exports_are_0600_and_sweep_follows_age_and_prefix() {
         let path = r["path"].as_str().unwrap();
         assert!(path.ends_with(&format!(".{ext}")));
         assert_eq!(r["requestCount"], 1);
-        assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         let parsed: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert!(parsed.is_object());
     }
@@ -149,12 +189,20 @@ async fn exports_are_0600_and_sweep_follows_age_and_prefix() {
     }
     let now = std::time::SystemTime::now();
     let set = |f: &std::path::PathBuf, age_secs: u64| {
-        std::fs::File::options().write(true).open(f).unwrap().set_modified(now - std::time::Duration::from_secs(age_secs)).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(f)
+            .unwrap()
+            .set_modified(now - std::time::Duration::from_secs(age_secs))
+            .unwrap();
     };
     set(&old, 24 * 3600);
     set(&user, 30 * 24 * 3600);
     set(&kept, 24 * 3600 - 1);
-    let now_us = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
+    let now_us = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_micros() as i64;
     sweep_retention_at(&core, now_us);
     assert!(!old.exists());
     assert!(user.exists());
@@ -164,7 +212,12 @@ async fn exports_are_0600_and_sweep_follows_age_and_prefix() {
 #[tokio::test]
 async fn attach_rejects_remote_hosts_and_delete_removes_session() {
     let (_d, core) = setup();
-    let r = call(&core, "attach_vm", json!({"uri": "ws://example.com:1/x/ws"})).await;
+    let r = call(
+        &core,
+        "attach_vm",
+        json!({"uri": "ws://example.com:1/x/ws"}),
+    )
+    .await;
     assert_eq!(r["error"]["code"], "host_not_allowed");
     let r = call(&core, "delete_session", json!({"vmUri": VM})).await;
     assert_eq!(r["deleted"], true);
@@ -175,8 +228,20 @@ async fn attach_rejects_remote_hosts_and_delete_removes_session() {
 #[tokio::test]
 async fn retention_round_trip_and_validation() {
     let (_d, core) = setup();
-    assert_eq!(call(&core, "set_retention", json!({"days": 3})).await["retentionDays"], 3);
-    assert_eq!(call(&core, "get_retention", json!({})).await["retentionDays"], 3);
-    assert_eq!(call(&core, "set_retention", json!({"days": 0})).await["error"]["code"], "invalid_params");
-    assert_eq!(call(&core, "set_retention", json!({"days": "x"})).await["error"]["message"], "days must be an integer");
+    assert_eq!(
+        call(&core, "set_retention", json!({"days": 3})).await["retentionDays"],
+        3
+    );
+    assert_eq!(
+        call(&core, "get_retention", json!({})).await["retentionDays"],
+        3
+    );
+    assert_eq!(
+        call(&core, "set_retention", json!({"days": 0})).await["error"]["code"],
+        "invalid_params"
+    );
+    assert_eq!(
+        call(&core, "set_retention", json!({"days": "x"})).await["error"]["message"],
+        "days must be an integer"
+    );
 }

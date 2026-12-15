@@ -1,6 +1,6 @@
 //! DevTools network snapshot; port of Dart `devtools_export.dart` + `_writeDevToolsIncrementally`.
 use crate::har::ExportableRequest;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::{self, Write};
 
 pub fn devtools_request(r: &ExportableRequest) -> Value {
@@ -19,7 +19,11 @@ pub fn devtools_request(r: &ExportableRequest) -> Value {
     Value::Object(o)
 }
 
-pub fn build_devtools_snapshot(requests: &[ExportableRequest], version: &str, is_flutter_app: bool) -> Value {
+pub fn build_devtools_snapshot(
+    requests: &[ExportableRequest],
+    version: &str,
+    is_flutter_app: bool,
+) -> Value {
     json!({
         "devToolsSnapshot": true,
         "devToolsVersion": format!("dart-network-mcp/{version}"),
@@ -57,7 +61,8 @@ impl<W: Write> DevToolsWriter<W> {
     }
 
     pub fn entry(&mut self, r: &ExportableRequest) -> io::Result<()> {
-        self.w.write_all(if self.count > 0 { b",\n" } else { b"\n" })?;
+        self.w
+            .write_all(if self.count > 0 { b",\n" } else { b"\n" })?;
         let j = |s: &str| serde_json::to_string(s).unwrap();
         write!(
             self.w,
@@ -68,7 +73,10 @@ impl<W: Write> DevToolsWriter<W> {
             r.start_time,
             r.end_time.map_or("null".to_string(), |e| e.to_string())
         )?;
-        for (key, body) in [("requestBody", &r.request_body), ("responseBody", &r.response_body)] {
+        for (key, body) in [
+            ("requestBody", &r.request_body),
+            ("responseBody", &r.response_body),
+        ] {
             if let Some(b) = body {
                 write!(self.w, ",\n          \"{key}\": ")?;
                 self.write_bytes(b)?;
@@ -85,7 +93,11 @@ impl<W: Write> DevToolsWriter<W> {
         }
         self.w.write_all(b"[")?;
         for (i, byte) in b.iter().enumerate() {
-            write!(self.w, "{}\n            {byte}", if i > 0 { "," } else { "" })?;
+            write!(
+                self.w,
+                "{}\n            {byte}",
+                if i > 0 { "," } else { "" }
+            )?;
         }
         self.w.write_all(b"\n          ]")
     }
@@ -128,7 +140,11 @@ mod tests {
     #[test]
     fn writer_matches_pretty_build() {
         for flutter in [true, false] {
-            let rs = vec![req(Some(b"ab"), Some(b"")), req(None, None), req(None, Some(&[0, 255]))];
+            let rs = vec![
+                req(Some(b"ab"), Some(b"")),
+                req(None, None),
+                req(None, Some(&[0, 255])),
+            ];
             let mut w = DevToolsWriter::begin(Vec::new(), "0.1.0", flutter).unwrap();
             for r in &rs {
                 w.entry(r).unwrap();
@@ -136,15 +152,23 @@ mod tests {
             let (n, buf) = w.finish().unwrap();
             assert_eq!(n, 3);
             let text = String::from_utf8(buf).unwrap();
-            let expected = serde_json::to_string_pretty(&build_devtools_snapshot(&rs, "0.1.0", flutter)).unwrap() + "\n";
+            let expected =
+                serde_json::to_string_pretty(&build_devtools_snapshot(&rs, "0.1.0", flutter))
+                    .unwrap()
+                    + "\n";
             assert_eq!(text, expected);
         }
     }
 
     #[test]
     fn empty_writer_matches_pretty_build() {
-        let (_, buf) = DevToolsWriter::begin(Vec::new(), "0.1.0", false).unwrap().finish().unwrap();
-        let expected = serde_json::to_string_pretty(&build_devtools_snapshot(&[], "0.1.0", false)).unwrap() + "\n";
+        let (_, buf) = DevToolsWriter::begin(Vec::new(), "0.1.0", false)
+            .unwrap()
+            .finish()
+            .unwrap();
+        let expected = serde_json::to_string_pretty(&build_devtools_snapshot(&[], "0.1.0", false))
+            .unwrap()
+            + "\n";
         assert_eq!(String::from_utf8(buf).unwrap(), expected);
     }
 }

@@ -1,10 +1,10 @@
 //! The 11 MCP tools (names, schemas, descriptions and results identical to Dart). Stream C1.
-use crate::core::{tool_error, Core};
+use crate::core::{Core, tool_error};
 use crate::curl::build_curl;
 use crate::devtools::DevToolsWriter;
-use crate::har::{b64, dart_utf8_decode, HarWriter, ExportableRequest};
+use crate::har::{ExportableRequest, HarWriter, b64, dart_utf8_decode};
 use crate::store::{RequestFilter, RequestRecord, SessionRecord, Store, StoreError};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::fs::{self, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -98,7 +98,9 @@ fn invalid(msg: &str) -> Value {
 
 fn store_err(e: StoreError) -> Value {
     match &e {
-        StoreError::Db(m) if m.contains("database is locked") => tool_error("sqlite_busy", "Database is busy", json!({})),
+        StoreError::Db(m) if m.contains("database is locked") => {
+            tool_error("sqlite_busy", "Database is busy", json!({}))
+        }
         _ => tool_error("internal_error", &e.to_string(), json!({})),
     }
 }
@@ -149,10 +151,22 @@ async fn dispatch(core: &Core, name: &str, args: &Value) -> R {
         }
         "get_curl" => get_curl(core, args),
         "export_har" => {
-            export(core, required_str(args, "vmUri")?, arg(args, "includeHistory") == Some(&json!(true)), "har").await
+            export(
+                core,
+                required_str(args, "vmUri")?,
+                arg(args, "includeHistory") == Some(&json!(true)),
+                "har",
+            )
+            .await
         }
         "export_devtools_json" => {
-            export(core, required_str(args, "vmUri")?, arg(args, "includeHistory") == Some(&json!(true)), "json").await
+            export(
+                core,
+                required_str(args, "vmUri")?,
+                arg(args, "includeHistory") == Some(&json!(true)),
+                "json",
+            )
+            .await
         }
         "delete_session" => delete_session(core, required_str(args, "vmUri")?).await,
         "get_retention" => Ok(json!({"retentionDays": st(core.store.retention_days())?})),
@@ -160,7 +174,11 @@ async fn dispatch(core: &Core, name: &str, args: &Value) -> R {
             None => Err(invalid("days must be an integer")),
             Some(d) => set_retention(core, d),
         },
-        other => Err(tool_error("unknown_tool", &format!("Unknown tool: {other}"), json!({}))),
+        other => Err(tool_error(
+            "unknown_tool",
+            &format!("Unknown tool: {other}"),
+            json!({}),
+        )),
     }
 }
 
@@ -193,7 +211,8 @@ fn canonicalize_vm_uri(raw: &str) -> Option<String> {
 }
 
 fn canonical_key(raw: &str) -> Result<String, Value> {
-    canonicalize_vm_uri(raw).ok_or_else(|| tool_error("vm_not_found", "Session not found", json!({"vmUri": raw})))
+    canonicalize_vm_uri(raw)
+        .ok_or_else(|| tool_error("vm_not_found", "Session not found", json!({"vmUri": raw})))
 }
 
 /// Host of the authority, the way a WHATWG parser reads it (`\` ends it, userinfo is dropped).
@@ -216,16 +235,15 @@ fn is_loopback_host(host: &str) -> bool {
 
 async fn attach_vm(core: &Core, uri: &str) -> R {
     let remote_ok = std::env::var("DART_NETWORK_MCP_ALLOW_REMOTE").as_deref() == Ok("1");
-    if !remote_ok {
-        if let Some(host) = uri_host(uri) {
-            if !is_loopback_host(&host) {
-                return Err(tool_error(
-                    "host_not_allowed",
-                    "attach_vm only accepts loopback hosts (127.0.0.1, localhost, ::1); set DART_NETWORK_MCP_ALLOW_REMOTE=1 to allow others",
-                    json!({"vmUri": uri}),
-                ));
-            }
-        }
+    if !remote_ok
+        && let Some(host) = uri_host(uri)
+        && !is_loopback_host(&host)
+    {
+        return Err(tool_error(
+            "host_not_allowed",
+            "attach_vm only accepts loopback hosts (127.0.0.1, localhost, ::1); set DART_NETWORK_MCP_ALLOW_REMOTE=1 to allow others",
+            json!({"vmUri": uri}),
+        ));
     }
     Ok(core.manager.attach_vm(uri).await)
 }
@@ -253,7 +271,11 @@ fn list_sessions(core: &Core, state: &str) -> R {
 fn get_session(core: &Core, raw: &str) -> R {
     let key = canonical_key(raw)?;
     match st(core.store.get_session(&key))? {
-        None => Err(tool_error("vm_not_found", "Session not found", json!({"vmUri": key}))),
+        None => Err(tool_error(
+            "vm_not_found",
+            "Session not found",
+            json!({"vmUri": key}),
+        )),
         Some(s) => Ok(json!({
             "vmUri": s.vm_uri, "appName": s.app_name, "isolates": s.isolate_ids, "state": s.state,
             "disconnectReason": s.disconnect_reason, "httpProfileAvailable": s.http_profile_available,
@@ -264,7 +286,11 @@ fn get_session(core: &Core, raw: &str) -> R {
 async fn delete_session(core: &Core, raw: &str) -> R {
     let vm_uri = canonical_key(raw)?;
     let Some(session) = st(core.store.get_session(&vm_uri))? else {
-        return Err(tool_error("vm_not_found", "Session not found", json!({"vmUri": vm_uri})));
+        return Err(tool_error(
+            "vm_not_found",
+            "Session not found",
+            json!({"vmUri": vm_uri}),
+        ));
     };
     core.manager.detach(&vm_uri).await;
     st(core.store.delete_session(&vm_uri))?;
@@ -285,7 +311,9 @@ fn set_retention(core: &Core, days: i64) -> R {
 // ---------- retention ----------
 
 fn now_micros() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_micros() as i64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_micros() as i64)
 }
 
 /// Dart `sweepRetention`: deletes history sessions past retention and stale tool exports.
@@ -295,7 +323,9 @@ pub fn sweep_retention(core: &Core) {
 
 /// Same with an injected clock; returns how many sessions were removed (0 on a store error).
 pub fn sweep_retention_at(core: &Core, now_micros: i64) -> usize {
-    let Ok(uris) = core.store.history_vm_uris_past_retention(now_micros) else { return 0 };
+    let Ok(uris) = core.store.history_vm_uris_past_retention(now_micros) else {
+        return 0;
+    };
     for vm_uri in &uris {
         if core.store.delete_session(vm_uri).is_err() {
             return 0;
@@ -309,17 +339,25 @@ pub fn sweep_retention_at(core: &Core, now_micros: i64) -> usize {
 
 /// Exports are the one plaintext copy on disk, so they do not linger; user-named files are never touched.
 fn sweep_old_exports(data_dir: &Path, now_micros: i64) {
-    let Ok(rd) = fs::read_dir(data_dir.join("exports")) else { return };
+    let Ok(rd) = fs::read_dir(data_dir.join("exports")) else {
+        return;
+    };
     let cutoff = now_micros - EXPORT_MAX_AGE_MICROS;
     for entry in rd.flatten() {
         // file_type does not follow symlinks, so a link is never treated as a file.
         if !entry.file_type().is_ok_and(|t| t.is_file()) {
             continue;
         }
-        if !entry.file_name().to_string_lossy().starts_with(EXPORT_PREFIX) {
+        if !entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(EXPORT_PREFIX)
+        {
             continue;
         }
-        let Ok(mtime) = entry.metadata().and_then(|m| m.modified()) else { continue };
+        let Ok(mtime) = entry.metadata().and_then(|m| m.modified()) else {
+            continue;
+        };
         let mtime_us = match mtime.duration_since(UNIX_EPOCH) {
             Ok(d) => d.as_micros() as i64,
             Err(e) => -(e.duration().as_micros() as i64),
@@ -334,7 +372,11 @@ fn sweep_old_exports(data_dir: &Path, now_micros: i64) {
 
 fn traffic_guard(core: &Core, vm_uri: &str, include_history: bool) -> Result<SessionRecord, Value> {
     let Some(session) = st(core.store.get_session(vm_uri))? else {
-        return Err(tool_error("vm_not_found", "Session not found", json!({"vmUri": vm_uri})));
+        return Err(tool_error(
+            "vm_not_found",
+            "Session not found",
+            json!({"vmUri": vm_uri}),
+        ));
     };
     if session.state == "history" && !include_history {
         return Err(tool_error(
@@ -378,7 +420,11 @@ fn request_list_item(r: &RequestRecord) -> Value {
 
 fn list_requests(core: &Core, args: &Value) -> R {
     let key = canonical_key(required_str(args, "vmUri")?)?;
-    let record = traffic_guard(core, &key, arg(args, "includeHistory") == Some(&json!(true)))?;
+    let record = traffic_guard(
+        core,
+        &key,
+        arg(args, "includeHistory") == Some(&json!(true)),
+    )?;
     let limit = clamp_limit(arg_i64(args, "limit"));
     let offset = arg_i64(args, "offset").unwrap_or(0);
     let filter = RequestFilter {
@@ -397,8 +443,19 @@ fn list_requests(core: &Core, args: &Value) -> R {
     }))
 }
 
-fn find_row(core: &Core, vm_uri: &str, request_id: &str, start_time: Option<i64>) -> Result<RequestRecord, Value> {
-    let not_found = || tool_error("request_not_found", "Request not found", json!({"vmUri": vm_uri}));
+fn find_row(
+    core: &Core,
+    vm_uri: &str,
+    request_id: &str,
+    start_time: Option<i64>,
+) -> Result<RequestRecord, Value> {
+    let not_found = || {
+        tool_error(
+            "request_not_found",
+            "Request not found",
+            json!({"vmUri": vm_uri}),
+        )
+    };
     let mut rows = st(core.store.find_by_request_id(vm_uri, request_id))?;
     if rows.is_empty() {
         return Err(not_found());
@@ -410,7 +467,10 @@ fn find_row(core: &Core, vm_uri: &str, request_id: &str, start_time: Option<i64>
             json!({"vmUri": vm_uri, "startTimes": rows.iter().map(|r| r.start_time).collect::<Vec<_>>()}),
         )),
         None => Ok(rows.remove(0)),
-        Some(t) => rows.into_iter().find(|r| r.start_time == t).ok_or_else(not_found),
+        Some(t) => rows
+            .into_iter()
+            .find(|r| r.start_time == t)
+            .ok_or_else(not_found),
     }
 }
 
@@ -428,28 +488,47 @@ fn chunk_fields(prefix: &str, bytes: Option<&[u8]>, offset: i64) -> Vec<(String,
     let start = offset.clamp(0, len);
     let end = (start + BODY_CHUNK_BYTES as i64).clamp(0, len);
     vec![
-        (format!("{prefix}BodyChunk"), json!(b64(&bytes[start as usize..end as usize]))),
+        (
+            format!("{prefix}BodyChunk"),
+            json!(b64(&bytes[start as usize..end as usize])),
+        ),
         (format!("{prefix}BodyChunkEncoding"), json!("base64")),
         (format!("{prefix}BodyOffset"), json!(offset)),
-        (format!("{prefix}BodyNextOffset"), if end < len { json!(end) } else { Value::Null }),
+        (
+            format!("{prefix}BodyNextOffset"),
+            if end < len { json!(end) } else { Value::Null },
+        ),
     ]
 }
 
 fn body_fields(prefix: &str, bytes: Option<&[u8]>) -> Vec<(String, Value)> {
     let Some(bytes) = bytes else { return vec![] };
     let Some(text) = dart_utf8_decode(bytes) else {
-        return vec![(format!("{prefix}Body"), json!(b64(bytes))), (format!("{prefix}BodyEncoding"), json!("base64"))];
+        return vec![
+            (format!("{prefix}Body"), json!(b64(bytes))),
+            (format!("{prefix}BodyEncoding"), json!("base64")),
+        ];
     };
     match serde_json::from_str::<Value>(&text) {
-        Ok(v) => vec![(format!("{prefix}Body"), v), (format!("{prefix}BodyEncoding"), json!("json"))],
-        Err(_) => vec![(format!("{prefix}Body"), json!(text)), (format!("{prefix}BodyEncoding"), json!("utf8"))],
+        Ok(v) => vec![
+            (format!("{prefix}Body"), v),
+            (format!("{prefix}BodyEncoding"), json!("json")),
+        ],
+        Err(_) => vec![
+            (format!("{prefix}Body"), json!(text)),
+            (format!("{prefix}BodyEncoding"), json!("utf8")),
+        ],
     }
 }
 
 fn get_request(core: &Core, args: &Value) -> R {
     let key = canonical_key(required_str(args, "vmUri")?)?;
     let request_id = required_str(args, "requestId")?;
-    let record = traffic_guard(core, &key, arg(args, "includeHistory") == Some(&json!(true)))?;
+    let record = traffic_guard(
+        core,
+        &key,
+        arg(args, "includeHistory") == Some(&json!(true)),
+    )?;
     let row = find_row(core, &key, request_id, arg_i64(args, "startTime"))?;
     let req_off = arg_i64(args, "requestBodyOffset").unwrap_or(0);
     let res_off = arg_i64(args, "responseBodyOffset").unwrap_or(0);
@@ -466,8 +545,14 @@ fn get_request(core: &Core, args: &Value) -> R {
     }
     d.insert("statusCode".into(), json!(row.status_code));
     d.insert("reasonPhrase".into(), json!(row.reason_phrase));
-    d.insert("requestHeaders".into(), crate::store::headers_json(&headers.request_headers));
-    d.insert("responseHeaders".into(), crate::store::headers_json(&headers.response_headers));
+    d.insert(
+        "requestHeaders".into(),
+        crate::store::headers_json(&headers.request_headers),
+    );
+    d.insert(
+        "responseHeaders".into(),
+        crate::store::headers_json(&headers.response_headers),
+    );
     d.insert("requestBodySize".into(), json!(row.request_body_size));
     d.insert("responseBodySize".into(), json!(row.response_body_size));
     d.insert("bodyUnavailable".into(), json!(row.body_unavailable));
@@ -489,7 +574,15 @@ fn get_request(core: &Core, args: &Value) -> R {
     };
     d.extend(req_fields);
 
-    Ok(fit_get_request_envelope(&key, &record.state, d, res_bytes.as_deref(), req_bytes.as_deref(), res_off, req_off))
+    Ok(fit_get_request_envelope(
+        &key,
+        &record.state,
+        d,
+        res_bytes.as_deref(),
+        req_bytes.as_deref(),
+        res_off,
+        req_off,
+    ))
 }
 
 /// Drops the heaviest part until the envelope fits the budget: response body, request body, then headers.
@@ -508,7 +601,9 @@ fn fit_get_request_envelope(
         if size <= TOOL_RESPONSE_CHAR_BUDGET {
             break;
         }
-        let req = envelope["request"].as_object_mut().expect("request is an object");
+        let req = envelope["request"]
+            .as_object_mut()
+            .expect("request is an object");
         if req.contains_key("responseBody") {
             req.shift_remove("responseBody");
             req.shift_remove("responseBodyEncoding");
@@ -527,7 +622,12 @@ fn fit_get_request_envelope(
     envelope
 }
 
-fn exportable_from_row(core: &Core, row: &RequestRecord, read_request_body: bool, read_response_body: bool) -> ExportableRequest {
+fn exportable_from_row(
+    core: &Core,
+    row: &RequestRecord,
+    read_request_body: bool,
+    read_response_body: bool,
+) -> ExportableRequest {
     let headers = core.store.read_headers(&row.headers_path);
     ExportableRequest {
         vm_uri: row.vm_uri.clone(),
@@ -541,8 +641,16 @@ fn exportable_from_row(core: &Core, row: &RequestRecord, read_request_body: bool
         reason_phrase: row.reason_phrase.clone(),
         request_headers: headers.request_headers,
         response_headers: headers.response_headers,
-        request_body: if read_request_body { read_body(core, &row.request_body_path) } else { None },
-        response_body: if read_response_body { read_body(core, &row.response_body_path) } else { None },
+        request_body: if read_request_body {
+            read_body(core, &row.request_body_path)
+        } else {
+            None
+        },
+        response_body: if read_response_body {
+            read_body(core, &row.response_body_path)
+        } else {
+            None
+        },
         request_body_size: row.request_body_size,
         response_body_size: row.response_body_size,
         body_unavailable: row.body_unavailable,
@@ -555,18 +663,30 @@ fn get_curl(core: &Core, args: &Value) -> R {
     let mut items: Vec<(String, Option<i64>)> = vec![];
     if let Some(Value::Array(list)) = arg(args, "requests") {
         for item in list {
-            let id = item.as_object().and_then(|o| o.get("requestId")).and_then(Value::as_str);
+            let id = item
+                .as_object()
+                .and_then(|o| o.get("requestId"))
+                .and_then(Value::as_str);
             match id {
-                Some(id) if !id.is_empty() => items.push((id.to_string(), item.get("startTime").and_then(Value::as_i64))),
+                Some(id) if !id.is_empty() => items.push((
+                    id.to_string(),
+                    item.get("startTime").and_then(Value::as_i64),
+                )),
                 _ => return Err(invalid("each request needs a requestId")),
             }
         }
     }
     let key = canonical_key(raw_uri)?;
     if items.is_empty() || items.len() > MAX_CURL_BATCH {
-        return Err(invalid(&format!("requests must hold 1 to {MAX_CURL_BATCH} items")));
+        return Err(invalid(&format!(
+            "requests must hold 1 to {MAX_CURL_BATCH} items"
+        )));
     }
-    traffic_guard(core, &key, arg(args, "includeHistory") == Some(&json!(true)))?;
+    traffic_guard(
+        core,
+        &key,
+        arg(args, "includeHistory") == Some(&json!(true)),
+    )?;
     let include_body = arg(args, "includeBody") != Some(&json!(false));
     let include_headers = arg(args, "includeHeaders") != Some(&json!(false));
     let drop_noise = arg(args, "dropNoiseHeaders") == Some(&json!(true));
@@ -588,9 +708,16 @@ fn get_curl(core: &Core, args: &Value) -> R {
                 continue;
             }
         };
-        let body_too_large = include_body && row.request_body_path.is_some() && row.request_body_size > remaining;
+        let body_too_large =
+            include_body && row.request_body_path.is_some() && row.request_body_size > remaining;
         let exportable = exportable_from_row(core, &row, !body_too_large, false);
-        let curl = build_curl(&exportable, include_body, include_headers, drop_noise, multiline);
+        let curl = build_curl(
+            &exportable,
+            include_body,
+            include_headers,
+            drop_noise,
+            multiline,
+        );
         remaining -= utf16_len(&curl);
         let mut o = Map::new();
         o.insert("requestId".into(), json!(request_id));
@@ -607,7 +734,10 @@ fn get_curl(core: &Core, args: &Value) -> R {
 // ---------- exports ----------
 
 async fn is_flutter_app(core: &Core, vm_uri: &str) -> bool {
-    core.manager.session_info(vm_uri).await.is_some_and(|i| i.is_flutter_app)
+    core.manager
+        .session_info(vm_uri)
+        .await
+        .is_some_and(|i| i.is_flutter_app)
 }
 
 /// UTC `yyyyMMddTHHmmss`.
@@ -633,10 +763,19 @@ fn export_failed(e: impl std::fmt::Display) -> Value {
 }
 
 /// The file is born empty and 0600, only then filled, and renamed into place when complete.
-fn write_export_file(core: &Core, vm_uri: &str, ext: &str, flutter: bool) -> Result<(PathBuf, usize), Value> {
+fn write_export_file(
+    core: &Core,
+    vm_uri: &str,
+    ext: &str,
+    flutter: bool,
+) -> Result<(PathBuf, usize), Value> {
     let dir = core.data_dir.join("exports");
     fs::create_dir_all(&dir).map_err(export_failed)?;
-    let name = format!("{EXPORT_PREFIX}{}_{}.{ext}", export_timestamp(now_micros()), Store::export_hash8(vm_uri));
+    let name = format!(
+        "{EXPORT_PREFIX}{}_{}.{ext}",
+        export_timestamp(now_micros()),
+        Store::export_hash8(vm_uri)
+    );
     let final_path = dir.join(&name);
     let tmp_path = dir.join(format!("{name}.tmp"));
 
@@ -651,7 +790,8 @@ fn write_export_file(core: &Core, vm_uri: &str, ext: &str, flutter: bool) -> Res
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(0o600)).map_err(export_failed)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(export_failed)?;
     }
     file.set_len(0).map_err(export_failed)?;
 
@@ -671,7 +811,13 @@ fn write_export_file(core: &Core, vm_uri: &str, ext: &str, flutter: bool) -> Res
     }
 }
 
-fn fill_export(core: &Core, vm_uri: &str, ext: &str, flutter: bool, w: BufWriter<fs::File>) -> Result<usize, Value> {
+fn fill_export(
+    core: &Core,
+    vm_uri: &str,
+    ext: &str,
+    flutter: bool,
+    w: BufWriter<fs::File>,
+) -> Result<usize, Value> {
     enum W {
         Har(HarWriter<BufWriter<fs::File>>),
         Dev(DevToolsWriter<BufWriter<fs::File>>),
@@ -684,7 +830,9 @@ fn fill_export(core: &Core, vm_uri: &str, ext: &str, flutter: bool, w: BufWriter
     const PAGE: i64 = 200;
     let mut offset = 0;
     loop {
-        let page = st(core.store.list_requests(vm_uri, &RequestFilter::default(), PAGE, offset))?;
+        let page = st(core
+            .store
+            .list_requests(vm_uri, &RequestFilter::default(), PAGE, offset))?;
         if page.is_empty() {
             break;
         }
@@ -717,20 +865,45 @@ mod tests {
     #[test]
     fn tool_list_has_eleven_tools_in_order() {
         let l = tool_list();
-        let names: Vec<&str> = l["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        let names: Vec<&str> = l["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
         assert_eq!(
             names,
-            ["list_sessions", "get_session", "attach_vm", "list_requests", "get_request", "get_curl", "export_har",
-             "export_devtools_json", "delete_session", "get_retention", "set_retention"]
+            [
+                "list_sessions",
+                "get_session",
+                "attach_vm",
+                "list_requests",
+                "get_request",
+                "get_curl",
+                "export_har",
+                "export_devtools_json",
+                "delete_session",
+                "get_retention",
+                "set_retention"
+            ]
         );
-        assert_eq!(l["tools"][9]["inputSchema"], json!({"type": "object", "properties": {}}));
+        assert_eq!(
+            l["tools"][9]["inputSchema"],
+            json!({"type": "object", "properties": {}})
+        );
         assert_eq!(l["tools"][0]["inputSchema"].get("required"), None);
     }
 
     #[test]
     fn canonical_matches_dart() {
-        assert_eq!(canonicalize_vm_uri("http://127.0.0.1:8181/abc=/").unwrap(), "ws://127.0.0.1:8181/abc=/ws");
-        assert_eq!(canonicalize_vm_uri("ws://127.0.0.1:8181/abc=/ws#x").unwrap(), "ws://127.0.0.1:8181/abc=/ws");
+        assert_eq!(
+            canonicalize_vm_uri("http://127.0.0.1:8181/abc=/").unwrap(),
+            "ws://127.0.0.1:8181/abc=/ws"
+        );
+        assert_eq!(
+            canonicalize_vm_uri("ws://127.0.0.1:8181/abc=/ws#x").unwrap(),
+            "ws://127.0.0.1:8181/abc=/ws"
+        );
         assert_eq!(canonicalize_vm_uri("https://h").unwrap(), "wss://h/ws");
         assert!(canonicalize_vm_uri("ftp://h").is_none());
         assert!(canonicalize_vm_uri("nonsense").is_none());
@@ -738,10 +911,21 @@ mod tests {
 
     #[test]
     fn loopback_detection() {
-        for ok in ["ws://127.0.0.1:1/x/ws", "http://localhost:1/", "ws://[::1]:1/x", "ws://LOCALHOST/x"] {
+        for ok in [
+            "ws://127.0.0.1:1/x/ws",
+            "http://localhost:1/",
+            "ws://[::1]:1/x",
+            "ws://LOCALHOST/x",
+        ] {
             assert!(is_loopback_host(&uri_host(ok).unwrap()), "{ok}");
         }
-        for bad in ["ws://evil.com/x", "ws://127.0.0.1@evil.com/x", "ws://evil.com\\@127.0.0.1/x", "ws://127.0.0.1.evil.com/", "ws://10.0.0.1:1/x"] {
+        for bad in [
+            "ws://evil.com/x",
+            "ws://127.0.0.1@evil.com/x",
+            "ws://evil.com\\@127.0.0.1/x",
+            "ws://127.0.0.1.evil.com/",
+            "ws://10.0.0.1:1/x",
+        ] {
             assert!(!is_loopback_host(&uri_host(bad).unwrap()), "{bad}");
         }
     }
@@ -749,13 +933,19 @@ mod tests {
     #[test]
     fn chunk_fields_follow_dart() {
         let body = vec![b'a'; 100_001];
-        let f: Map<String, Value> = chunk_fields("response", Some(&body), 0).into_iter().collect();
+        let f: Map<String, Value> = chunk_fields("response", Some(&body), 0)
+            .into_iter()
+            .collect();
         assert_eq!(f["responseBodyNextOffset"], 30000);
         assert_eq!(f["responseBodyOffset"], 0);
         assert_eq!(f["responseBodyChunkEncoding"], "base64");
-        let f: Map<String, Value> = chunk_fields("response", Some(&body), 90_000).into_iter().collect();
+        let f: Map<String, Value> = chunk_fields("response", Some(&body), 90_000)
+            .into_iter()
+            .collect();
         assert!(f["responseBodyNextOffset"].is_null());
-        let f: Map<String, Value> = chunk_fields("response", Some(&body), 500_000).into_iter().collect();
+        let f: Map<String, Value> = chunk_fields("response", Some(&body), 500_000)
+            .into_iter()
+            .collect();
         assert_eq!(f["responseBodyChunk"], "");
         assert_eq!(f["responseBodyOffset"], 500_000);
         assert!(f["responseBodyNextOffset"].is_null());

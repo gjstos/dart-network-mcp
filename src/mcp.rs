@@ -1,7 +1,7 @@
 //! MCP JSON-RPC (newline-delimited) served over one connection; every connection shares one `Core`.
 use crate::core::Core;
 use crate::tools;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
@@ -57,7 +57,10 @@ pub async fn handle(core: &Core, msg: &Value) -> Option<Value> {
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return Some(err(&id, -32602, "missing tool name"));
             };
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             ok(&id, tools::call_tool(core, name, &args).await)
         }
         _ => err(&id, -32601, &format!("method not found: {method}")),

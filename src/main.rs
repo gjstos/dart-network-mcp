@@ -30,7 +30,11 @@ fn main() {
     let dir = daemon::resolve_data_dir();
     let code = if has("--takeover") {
         let _ = daemon::ensure_data_dir(&dir);
-        rt.block_on(async { tokio::task::spawn_blocking(move || takeover::run(&dir)).await.unwrap_or(1) })
+        rt.block_on(async {
+            tokio::task::spawn_blocking(move || takeover::run(&dir))
+                .await
+                .unwrap_or(1)
+        })
     } else if has("--daemon") {
         rt.block_on(daemon::run(dir))
     } else {

@@ -55,7 +55,11 @@ impl Env {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
         let data = dir.path().join("data");
-        Env { dir, data, extra: vec![] }
+        Env {
+            dir,
+            data,
+            extra: vec![],
+        }
     }
 
     pub fn with(mut self, k: &str, v: &str) -> Env {
@@ -130,13 +134,19 @@ impl Client {
         let mut child = cmd.spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
         let out = BufReader::new(child.stdout.take().unwrap()).lines();
-        let mut c = Client { child, stdin, out, next: 1 };
+        let mut c = Client {
+            child,
+            stdin,
+            out,
+            next: 1,
+        };
         c.rpc(
             "initialize",
             json!({"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"contract","version":"1"}}),
         )
         .await;
-        c.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"})).await;
+        c.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+            .await;
         c
     }
 
@@ -150,21 +160,31 @@ impl Client {
     pub async fn rpc(&mut self, method: &str, params: Value) -> Value {
         let id = self.next;
         self.next += 1;
-        self.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})).await;
+        self.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
+            .await;
         let fut = async {
             loop {
-                let line = self.out.next_line().await.unwrap().expect("proxy fechou o stdout");
+                let line = self
+                    .out
+                    .next_line()
+                    .await
+                    .unwrap()
+                    .expect("proxy fechou o stdout");
                 let v: Value = serde_json::from_str(&line).unwrap();
                 if v["id"] == json!(id) {
                     return v;
                 }
             }
         };
-        tokio::time::timeout(Duration::from_secs(40), fut).await.expect("timeout esperando resposta MCP")
+        tokio::time::timeout(Duration::from_secs(40), fut)
+            .await
+            .expect("timeout esperando resposta MCP")
     }
 
     pub async fn call(&mut self, name: &str, args: Value) -> Reply {
-        let r = self.rpc("tools/call", json!({"name":name,"arguments":args})).await;
+        let r = self
+            .rpc("tools/call", json!({"name":name,"arguments":args}))
+            .await;
         let res = &r["result"];
         assert!(!res.is_null(), "sem result: {r}");
         let text = res["content"][0]["text"].as_str().expect("content[0].text");
@@ -176,7 +196,12 @@ impl Client {
 
     pub async fn tool_names(&mut self) -> Vec<String> {
         let r = self.rpc("tools/list", json!({})).await;
-        r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+        r["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
     }
 
     pub async fn sessions(&mut self, state: &str) -> Vec<Value> {
@@ -298,20 +323,32 @@ fn handle(st: &VmState, method: &str, p: &Value) -> Result<Value, (i64, String)>
         "getIsolate" => {
             let mut ext = vec![];
             if st.profile {
-                for e in ["getHttpProfile", "httpEnableTimelineLogging", "getHttpProfileRequest", "clearHttpProfile", "getVersion"] {
+                for e in [
+                    "getHttpProfile",
+                    "httpEnableTimelineLogging",
+                    "getHttpProfileRequest",
+                    "clearHttpProfile",
+                    "getVersion",
+                ] {
                     ext.push(format!("ext.dart.io.{e}"));
                 }
             }
             if st.flutter {
                 ext.push("ext.flutter.reassemble".into());
             }
-            Ok(json!({"type":"Isolate","id":iso,"name":"main","number":"1","extensionRPCs":ext,
-                "rootLib":{"type":"@Library","id":"libraries/1","name":"","uri":"package:app/main.dart"},"libraries":[]}))
+            Ok(
+                json!({"type":"Isolate","id":iso,"name":"main","number":"1","extensionRPCs":ext,
+                "rootLib":{"type":"@Library","id":"libraries/1","name":"","uri":"package:app/main.dart"},"libraries":[]}),
+            )
         }
         "streamListen" => Ok(json!({"type":"Success"})),
-        m if m.starts_with("ext.dart.io.") && !st.profile => Err((113, format!("Extension {m} not registered"))),
+        m if m.starts_with("ext.dart.io.") && !st.profile => {
+            Err((113, format!("Extension {m} not registered")))
+        }
         "ext.dart.io.getVersion" => Ok(json!({"type":"SocketProfile","major":1,"minor":6})),
-        "ext.dart.io.httpEnableTimelineLogging" => Ok(json!({"type":"HttpTimelineLoggingState","enabled":true})),
+        "ext.dart.io.httpEnableTimelineLogging" => {
+            Ok(json!({"type":"HttpTimelineLoggingState","enabled":true}))
+        }
         "ext.dart.io.clearHttpProfile" => Ok(json!({"type":"Success"})),
         "ext.dart.io.getHttpProfile" => Ok(json!({"type":"HttpProfile","timestamp":BASE,
             "requests": st.requests.iter().filter(|r| r.isolate == iso).map(summary).collect::<Vec<_>>()})),
@@ -396,7 +433,12 @@ impl FakeVm {
         let port = l.local_addr().unwrap().port();
         let (stop, rx) = watch::channel(false);
         let task = tokio::spawn(serve(l, state.clone(), rx));
-        FakeVm { port, state, stop, task: Some(task) }
+        FakeVm {
+            port,
+            state,
+            stop,
+            task: Some(task),
+        }
     }
 
     pub fn ws_uri(&self) -> String {
@@ -466,7 +508,13 @@ impl Fx {
         let mut c = Client::spawn(&env).await;
         let r = c.call("attach_vm", json!({"uri": vm.ws_uri()})).await;
         let uri = r.ok()["vmUri"].as_str().unwrap().to_string();
-        let mut fx = Fx { c, vm, env, uri, reqs };
+        let mut fx = Fx {
+            c,
+            vm,
+            env,
+            uri,
+            reqs,
+        };
         fx.wait_ingested().await;
         fx
     }

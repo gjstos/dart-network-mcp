@@ -51,7 +51,9 @@ fn upgrade(dir: &Path) -> Result<(), String> {
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| dir.join("target"));
-    let built = target.join("release").join(format!("dart_network_mcp{ext}"));
+    let built = target
+        .join("release")
+        .join(format!("dart_network_mcp{ext}"));
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let old = exe.with_extension("old");
     // Renomeia antes de copiar: o macOS mata binário assinado sobrescrito no mesmo inode.

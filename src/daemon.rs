@@ -2,7 +2,7 @@
 use crate::core::Core;
 use crate::manager::Manager;
 use crate::{keystore, mcp, store::Store, takeover, tools};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -44,8 +44,13 @@ pub fn resolve_data_dir() -> PathBuf {
     if let Some(p) = env("LOCALAPPDATA") {
         return PathBuf::from(p).join("dart-network-mcp");
     }
-    let home = env("HOME").or_else(|| env("USERPROFILE")).unwrap_or_default();
-    PathBuf::from(home).join(".local").join("share").join("dart-network-mcp")
+    let home = env("HOME")
+        .or_else(|| env("USERPROFILE"))
+        .unwrap_or_default();
+    PathBuf::from(home)
+        .join(".local")
+        .join("share")
+        .join("dart-network-mcp")
 }
 
 pub fn daemon_info_path(dir: &Path) -> PathBuf {
@@ -97,7 +102,10 @@ pub fn chmod(path: &Path, mode: u32) {
 
 fn create_private(path: &Path, truncate: bool) -> std::io::Result<File> {
     let mut o = OpenOptions::new();
-    o.create(true).write(true).truncate(truncate).append(!truncate);
+    o.create(true)
+        .write(true)
+        .truncate(truncate)
+        .append(!truncate);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -158,7 +166,9 @@ impl Host {
         let host = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(host.idle).await;
-            if host.clients.load(Ordering::SeqCst) == 0 && host.epoch.load(Ordering::SeqCst) == epoch {
+            if host.clients.load(Ordering::SeqCst) == 0
+                && host.epoch.load(Ordering::SeqCst) == epoch
+            {
                 host.stop.notify_one();
             }
         });
@@ -176,7 +186,9 @@ impl Host {
         if !matches!(first, Ok(Ok(n)) if n > 0) || !line.ends_with('\n') {
             return;
         }
-        let Ok(hello) = serde_json::from_str::<Value>(line.trim()) else { return };
+        let Ok(hello) = serde_json::from_str::<Value>(line.trim()) else {
+            return;
+        };
         if hello.get("token").and_then(Value::as_str) != Some(self.token.as_str()) {
             return;
         }
@@ -237,10 +249,15 @@ async fn acquire_with_takeover(dir: &Path) -> Option<File> {
 /// Returns the process exit code.
 pub async fn run(dir: PathBuf) -> i32 {
     if ensure_data_dir(&dir).is_err() {
-        eprintln!("dart-network-mcp: cannot create data directory {}", dir.display());
+        eprintln!(
+            "dart-network-mcp: cannot create data directory {}",
+            dir.display()
+        );
         return 1;
     }
-    let Some(lock) = acquire_with_takeover(&dir).await else { return 0 };
+    let Some(lock) = acquire_with_takeover(&dir).await else {
+        return 0;
+    };
     // Stdio is discarded for a detached process, so keep a log the user can read.
     if let Ok(f) = create_private(&dir.join("daemon.log"), true) {
         let _ = LOG.set(Mutex::new(f));
@@ -251,10 +268,13 @@ pub async fn run(dir: PathBuf) -> i32 {
         let d = dir.clone();
         tokio::task::spawn_blocking(move || takeover::evict_legacy(&d)).await
     };
-    if let Ok(r) = report {
-        if !r.killed.is_empty() || !r.remaining.is_empty() {
-            log(&format!("takeover: killed={:?} remaining={:?}", r.killed, r.remaining));
-        }
+    if let Ok(r) = report
+        && (!r.killed.is_empty() || !r.remaining.is_empty())
+    {
+        log(&format!(
+            "takeover: killed={:?} remaining={:?}",
+            r.killed, r.remaining
+        ));
     }
 
     let db_path = dir.join("network.sqlite");
@@ -279,14 +299,19 @@ pub async fn run(dir: PathBuf) -> i32 {
     chmod(&db_path, 0o600);
 
     let manager = Arc::new(Manager::new(store.clone()));
-    let core = Arc::new(Core { store: store.clone(), data_dir: dir.clone(), manager: manager.clone() });
+    let core = Arc::new(Core {
+        store: store.clone(),
+        data_dir: dir.clone(),
+        manager: manager.clone(),
+    });
     {
         let m = manager.clone();
         if let Err(e) = tokio::spawn(async move { m.recover_live_sessions().await }).await {
             log(&format!("recover live sessions error (ignored): {e}"));
         }
     }
-    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| manager.start_discovery())).is_err() {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| manager.start_discovery())).is_err()
+    {
         log("start_discovery failed (ignored)");
     }
 
@@ -370,10 +395,12 @@ fn spawn_background(core: Arc<Core>) {
         })
         .await;
         match res {
-            Ok(Some(r)) if r.migrated + r.failed + r.missing + r.orphans_deleted > 0 => log(&format!(
-                "legacy migration: migrated={} failed={} missing={} orphansDeleted={}",
-                r.migrated, r.failed, r.missing, r.orphans_deleted
-            )),
+            Ok(Some(r)) if r.migrated + r.failed + r.missing + r.orphans_deleted > 0 => {
+                log(&format!(
+                    "legacy migration: migrated={} failed={} missing={} orphansDeleted={}",
+                    r.migrated, r.failed, r.missing, r.orphans_deleted
+                ))
+            }
             Ok(_) => {}
             Err(e) => log(&format!("legacy migration error (ignored): {e}")),
         }
