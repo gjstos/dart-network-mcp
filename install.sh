@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compila e instala o dart-network-mcp a partir deste checkout (macOS, Linux, Git Bash). Precisa de cargo e python3.
+# Compila e instala o dart-network-mcp a partir deste checkout (bash/zsh). Precisa de cargo e python3.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -34,13 +34,6 @@ fi
 
 command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 1; }
 
-is_windows_msys() {
-  case "$(uname -s 2>/dev/null)" in
-    MINGW* | MSYS* | CYGWIN*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
 # Sem cargo, oferece o rustup oficial (só com confirmação; DNM_ASSUME_YES=1 aceita sem perguntar).
 ensure_cargo() {
   [[ -f "$HOME/.cargo/env" ]] && . "$HOME/.cargo/env"
@@ -69,10 +62,9 @@ build_from_source() {
   ensure_cargo || return 1
   [[ -f "$SCRIPT_DIR/Cargo.toml" ]] || { echo "No Cargo.toml next to install.sh" >&2; return 1; }
   (cd "$SCRIPT_DIR" && cargo build --release)
-  local target_dir="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}" ext=""
-  is_windows_msys && ext=".exe"
-  local built="$target_dir/release/dart_network_mcp$ext"
-  [[ -f "$built" ]] || built="$target_dir/release/dnm$ext"
+  local target_dir="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}"
+  local built="$target_dir/release/dart_network_mcp"
+  [[ -f "$built" ]] || built="$target_dir/release/dnm"
   cp "$built" "$out"
 }
 
@@ -117,11 +109,7 @@ PY
 
 data_dir="${DART_NETWORK_MCP_DATA:-}"
 if [[ -z "$data_dir" ]]; then
-  if [[ -n "${LOCALAPPDATA:-}" ]]; then
-    data_dir="$LOCALAPPDATA/dart-network-mcp"
-  else
-    data_dir="$home/.local/share/dart-network-mcp"
-  fi
+  data_dir="$home/.local/share/dart-network-mcp"
 fi
 
 fresh_clean_docker() {
@@ -151,7 +139,6 @@ fi
 
 bin_dir="${DART_NETWORK_MCP_BIN_DIR:-$home/.local/bin}"
 bin_name="dart_network_mcp"
-is_windows_msys && bin_name="dart_network_mcp.exe"
 bin_path="$bin_dir/$bin_name"
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/dnm-install.XXXXXX")"
@@ -164,7 +151,7 @@ chmod 755 "$staged"
 fetch_skill "$tmp/SKILL.md" || exit 1
 
 mkdir -p "$data_dir" "$bin_dir"
-is_windows_msys || chmod 700 "$data_dir"
+chmod 700 "$data_dir"
 
 # Remove antes de copiar: o macOS mata binário assinado sobrescrito no mesmo inode.
 rm -f "$bin_path"

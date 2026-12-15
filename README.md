@@ -12,7 +12,7 @@ Se a VM não expõe o profiler HTTP de `dart:io`, a sessão permanece `live`, ma
 
 ## Dados sensíveis
 
-Tudo que o MCP grava (sessões, URLs, headers e bodies completos) fica **cifrado** dentro de `network.sqlite` (SQLite3MultipleCiphers no formato SQLCipher 4, compatível com ferramentas SQLCipher, chave raw de 256 bits), sem mascarar nada: só o MCP lê. A chave (256 bits, aleatória) fica no Keychain do macOS, no `secret-tool` do Linux ou em DPAPI no Windows; se o SO não oferecer, cai em `~/.config/dart-network-mcp/key` (0600, fora do diretório de dados). Sem a chave o arquivo não abre, e o MCP se recusa a criar uma nova por cima. Os exports (HAR e DevTools JSON) são a única cópia em texto puro: ficam 0600 e são apagados após 24h. Retenção padrão: 7 dias.
+Tudo que o MCP grava (sessões, URLs, headers e bodies completos) fica **cifrado** dentro de `network.sqlite` (SQLite3MultipleCiphers no formato SQLCipher 4, compatível com ferramentas SQLCipher, chave raw de 256 bits), sem mascarar nada: só o MCP lê. A chave (256 bits, aleatória) fica no Keychain do macOS ou no `secret-tool`; se o SO não oferecer, cai em `~/.config/dart-network-mcp/key` (0600, fora do diretório de dados). Sem a chave o arquivo não abre, e o MCP se recusa a criar uma nova por cima. Os exports (HAR e DevTools JSON) são a única cópia em texto puro: ficam 0600 e são apagados após 24h. Retenção padrão: 7 dias.
 
 O diretório de dados do servidor é criado com permissões restritas ao usuário (por exemplo `chmod 700` no Unix).
 

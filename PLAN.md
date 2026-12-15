@@ -13,8 +13,7 @@ Medido (10 apps, 4 KB): 18 MB e 7,8% CPU contra 121 MB e 13,6% do Dart. Detalhes
 2. **Chave:** 256 bits no Keychain, Secret Service ou Credential Manager (crate `keyring`), fallback em arquivo 0600, override `DART_NETWORK_MCP_KEY_FILE`. O Rust lê a chave que o Dart já gravou (mesmo serviço e conta).
 3. **Exports:** só os `dart_network_mcp_*` gerados pela ferramenta são varridos (24 h). Arquivos com nome dado pelo usuário (ex.: `checkout_limpo.har`) nunca são apagados automaticamente.
 4. **`attach_vm`:** no Rust aceita só loopback (`127.0.0.1`, `localhost`, `::1`) por padrão; outro host exige flag explícita. Evita que um prompt malicioso faça o MCP conectar numa máquina remota. É a única divergência intencional do Dart.
-5. **Binário único por SO:** `cargo` por alvo (macOS arm64/x64, Linux x64/arm64 musl, Windows x64), publicado em GitHub Releases; `install.sh` baixa, confere checksum e instala.
-6. **Windows nativo:** `install.ps1` curto com o mesmo fluxo; o `install.sh` segue valendo para macOS, Linux, Git Bash e WSL.
+5. **Distribuição só por `install.sh`:** clone + `cargo build --release` local, em qualquer SO com bash/zsh. Sem release, sem `install.ps1`, sem alvos Windows/Linux dedicados.
 
 ## Upgrade e migração disparados pelo próprio binário
 

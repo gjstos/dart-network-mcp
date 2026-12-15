@@ -45,12 +45,11 @@ Diretório de dados:
 | Prioridade | Caminho |
 |---|---|
 | 1 | `$DART_NETWORK_MCP_DATA` |
-| 2 | `%LOCALAPPDATA%\dart-network-mcp` (se `LOCALAPPDATA` existir) |
-| 3 | `~/.local/share/dart-network-mcp` |
+| 2 | `~/.local/share/dart-network-mcp` |
 
 Tudo cifrado em `network.sqlite` (headers e bodies incluídos); exports em `exports/`. O banco usa o formato SQLCipher 4 (compatível com ferramentas SQLCipher) com chave raw de 256 bits; bancos em texto puro são cifrados na abertura. O banco legado do MCP em Dart (cifra ChaCha20) **não** é convertido: o arquivo é movido para `network.sqlite.unreadable` (com `-wal`/`-shm` se houver; nunca apagado) e um banco novo é criado.
 
-Headers e bodies completos (`Authorization`, cookies, etc.) ficam sem mascaramento, mas dentro do banco cifrado. A chave fica no Keychain/`secret-tool`/DPAPI ou, como fallback, em `~/.config/dart-network-mcp/key` (0600). Sem a chave o banco não abre e o servidor não cria outra. Os exports são texto puro: 0600 e apagados após 24h. No Unix o diretório fica `0700` e o arquivo `0600`.
+Headers e bodies completos (`Authorization`, cookies, etc.) ficam sem mascaramento, mas dentro do banco cifrado. A chave fica no Keychain/`secret-tool` ou, como fallback, em `~/.config/dart-network-mcp/key` (0600). Sem a chave o banco não abre e o servidor não cria outra. Os exports são texto puro: 0600 e apagados após 24h. O diretório fica `0700` e o arquivo `0600`.
 
 `delete_session` e a varredura de TTL apagam as linhas daquela sessão, a pasta `bodies/` correspondente e os exports cujo nome contém o hash de 8 hex SHA-1 da `vmUri`.
 
