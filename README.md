@@ -12,26 +12,29 @@ Se a VM não expõe o profiler HTTP de `dart:io`, a sessão permanece `live`, ma
 
 ## Dados sensíveis
 
-Headers e bodies das requisições são gravados como arquivos individuais na pasta `bodies/` dentro do diretório de dados. O banco SQLite armazena apenas o índice (metadados, caminhos, tamanhos) — não os headers nem os bodies em si. Os arquivos exportados (HAR e DevTools JSON) compilam esses dados e podem conter `Authorization`, cookies e outros segredos. Trate o diretório de dados e os exports como credenciais.
+Tudo que o MCP grava (sessões, URLs, headers e bodies completos) fica **cifrado** dentro de `network.sqlite` (SQLite3MultipleCiphers no formato SQLCipher 4, compatível com ferramentas SQLCipher, chave raw de 256 bits), sem mascarar nada: só o MCP lê. A chave (256 bits, aleatória) fica no Keychain do macOS, no `secret-tool` do Linux ou em DPAPI no Windows; se o SO não oferecer, cai em `~/.config/dart-network-mcp/key` (0600, fora do diretório de dados). Sem a chave o arquivo não abre, e o MCP se recusa a criar uma nova por cima. Os exports (HAR e DevTools JSON) são a única cópia em texto puro: ficam 0600 e são apagados após 24h. Retenção padrão: 7 dias.
 
 O diretório de dados do servidor é criado com permissões restritas ao usuário (por exemplo `chmod 700` no Unix).
 
 ## Instalação
 
-Na raiz do repositório:
-
 ```bash
-bash install.sh --claude
-bash install.sh --cursor
-bash install.sh --claude --cursor
-bash install.sh --fresh --claude --cursor
+git clone https://github.com/gjstos/dart-network-mcp.git
+cd dart-network-mcp
+./install.sh --claude          # ou --cursor, ou os dois
 ```
 
-Pelo menos uma flag (`--claude` ou `--cursor`) é obrigatória. O script compila o servidor nativo (`dart compile exe`) para `~/.local/bin/dart_network_mcp` e mescla a entrada no JSON do cliente escolhido. Também instala a skill `dart-network-mcp` (fluxo de uso das tools e armadilhas) em `~/.claude/skills/` e/ou `~/.cursor/skills/`, valendo globalmente. **Não remove** outros servidores MCP já configurados.
+Pelo menos uma flag (`--claude` ou `--cursor`) é obrigatória. O script compila o servidor (`cargo build --release`) para `~/.local/bin/dart_network_mcp`, registra no cliente e instala a skill. Não há release: a distribuição é o próprio clone.
 
-`--fresh` limpa antes de instalar: tira `dart-network-mcp` e `dart-vm-mcp` do Claude e do Cursor, remove a skill dos dois e apaga o diretório de dados. Se o Docker estiver disponível, também remove resquícios de instalações antigas (catálogos, profile, imagens e containers `dart-network-mcp:local` / `dart-vm-mcp:local`). Em seguida instala de novo só nos clientes pedidos.
+`--fresh` limpa antes de instalar: tira `dart-network-mcp` e `dart-vm-mcp` do Claude e do Cursor, remove a skill dos dois e apaga o diretório de dados.
 
-Requisitos: Dart SDK e `python3`. O SQLite vem do sistema (macOS já traz; em Linux instale `libsqlite3`). Não precisa de Docker. Variáveis: `DART_NETWORK_MCP_BIN_DIR` (destino do binário) e `DART_NETWORK_MCP_INSTALL_SKIP_BUILD=1` (só registra o cliente).
+Requisitos (instalação a partir do código-fonte): Rust (rustup) e `python3`. O SQLCipher é compilado junto (vendorizado), sem rede além do `cargo`. Não precisa de Docker nem de Dart SDK. Variável: `DART_NETWORK_MCP_BIN_DIR` (destino do binário).
+
+Atualizar: `dart_network_mcp --upgrade` (= `git pull --ff-only` no clone + `cargo build --release` + troca do binário + `--takeover`), depois reconecte o MCP no Claude. `--check-update` diz se o clone está atrás do remoto. Binário copiado para fora do clone não consegue se atualizar sozinho. Se o MCP em Dart ainda estiver instalado, o `install.sh` e o `--upgrade` o encerram (`--takeover`).
+
+## Instância única
+
+`dart_network_mcp` é só um proxy stdio fino. Todos os clientes (várias sessões do Claude, Cursor...) falam com **um único processo** em segundo plano (o daemon), que guarda o banco, as sessões de VM e a descoberta de DTD. O primeiro cliente sobe o daemon; os seguintes reaproveitam o que já está de pé (`<dados>/daemon.json`, só 0600, porta em loopback com token). Um lock de arquivo garante que nunca existam dois, e o daemon encerra sozinho 30 s depois do último cliente sair. Log em `<dados>/daemon.log`. Um daemon de um build antigo é trocado automaticamente.
 
 ## Tools MCP
 
@@ -47,8 +50,8 @@ Documentação completa (fluxo, shapes JSON, erros, bodies): [docs/mcp.md](docs/
 | `get_curl`             | `vmUri`, `requests: [{requestId, startTime?}]` (máx. 50), `includeHistory`, `includeBody`, `includeHeaders`, `dropNoiseHeaders`, `multiline` | Um curl por request no estilo "Copy as cURL (bash)" do Chrome (completo por padrão), mais `errors` por item. |
 | `export_har`           | `vmUri`, `includeHistory`                                                                        | Exporta HAR para o diretório de dados e devolve `path`, contagem e tamanho.     |
 | `export_devtools_json` | `vmUri`, `includeHistory`                                                                        | Exporta snapshot offline compatível com DevTools; mesmos metadados de retorno.  |
-| `delete_session`       | `vmUri`                                                                                          | Desconecta se `live` e apaga sessão, requests, pasta `bodies/` e exports.       |
-| `get_retention`        | (nenhum)                                                                                         | Devolve `{ "retentionDays": <days> }`. Padrão 90.                               |
+| `delete_session`       | `vmUri`                                                                                          | Desconecta se `live` e apaga sessão, requests, headers/bodies e exports.       |
+| `get_retention`        | (nenhum)                                                                                         | Devolve `{ "retentionDays": <days> }`. Padrão 7.                               |
 | `set_retention`        | `days` (inteiro ≥ 1)                                                                             | Grava o prazo e varre sessões `history` expiradas, inclusive exports.           |
 
 ## Sessões `live` e `history`
@@ -58,21 +61,3 @@ Por padrão, as tools de tráfego consideram apenas sessões `live` (`includeHis
 Quando o app encerra ou a VM cai, a sessão passa a `history`: o tráfego gravado antes do crash continua no SQLite, mas **não** é devolvido sem `includeHistory=true`. Nesse caso, a tool responde `history_requires_flag` e **não** inclui requests no JSON.
 
 Com `includeHistory=true` numa sessão ainda `live`, a flag é **ignorada** — a resposta permanece `live` e só tráfego ao vivo entra na operação.
-
-## Exemplo
-
-App Flutter de demonstração que gera HTTP de forma previsível:
-
-```bash
-cd example
-flutter devices          # escolha um <id>
-flutter run -d <id>
-```
-
-Na subida, três GETs saem juntos para `https://jsonplaceholder.typicode.com`: `/posts/1`, `/users/1` e `/albums/1`.
-
-A cada **5 segundos**, um lote de três calls em paralelo. Os lotes alternam `POST`/`PUT`/`PATCH` em `/posts` e `DELETE` mais dois GETs. **Pausar** segura o lote seguinte.
-
-`main` liga `HttpClient.enableTimelineLogging` antes do `runApp`. O profiler do `dart:io` só grava um request se o flag já estiver ativo quando ele começa. O servidor também chama `httpEnableTimelineLogging`, mas esse RPC chega depois do primeiro GET de um hot restart.
-
-Com o MCP instalado, a descoberta anexa a VM sozinha via DTD (`list_sessions` sem `attach_vm`). Detalhes e fallback: [docs/mcp.md](docs/mcp.md). Depois use `list_requests` / `get_request` ou exporte com `export_har` / `export_devtools_json`.

@@ -9,19 +9,23 @@ Use este servidor quando um agente precisa inspecionar requests/responses de um 
 Na raiz do repositório:
 
 ```bash
-bash install.sh --claude          # mescla em ~/.claude.json
-bash install.sh --cursor          # mescla em ~/.cursor/mcp.json
-bash install.sh --claude --cursor # os dois
-bash install.sh --fresh --claude --cursor
+git clone https://github.com/gjstos/dart-network-mcp.git && cd dart-network-mcp
+./install.sh --claude          # mescla em ~/.claude.json
+./install.sh --cursor          # mescla em ~/.cursor/mcp.json
+./install.sh --claude --cursor # os dois
+./install.sh --fresh --claude --cursor
 ```
+
+Não há release nem binário pré-compilado: a distribuição é o clone, e o binário é compilado localmente (Rust). Para atualizar, rode `dart_network_mcp --upgrade` (`git pull --ff-only` no clone, `cargo build --release`, troca do binário e `--takeover`) e reconecte o MCP. `--check-update` só diz se o clone está atrás do remoto.
 
 `--fresh` roda antes do install. Limpa os dois agentes (Claude e Cursor) e o diretório de dados. Se o Docker estiver disponível, também remove resquícios de instalações antigas: catálogos `dart-network-mcp.yaml` e `dart-vm-mcp.yaml`, o profile Docker e os containers e imagens `dart-network-mcp:local` e `dart-vm-mcp:local`. Outros servidores MCP ficam no JSON. A instalação seguinte vale só para as flags `--claude` / `--cursor` passadas junto.
 
 Pelo menos uma flag é obrigatória. O script:
 
-1. compila o servidor com `dart compile exe` para `$DART_NETWORK_MCP_BIN_DIR` (padrão `~/.local/bin/dart_network_mcp`; salvo `DART_NETWORK_MCP_INSTALL_SKIP_BUILD=1`);
+1. compila o servidor com `cargo build --release` e instala em `$DART_NETWORK_MCP_BIN_DIR` (padrão `~/.local/bin/dart_network_mcp`); o SQLCipher vai vendorizado dentro do binário;
 2. mescla a entrada `dart-network-mcp` no cliente e tira a entrada antiga `dart-vm-mcp`. Não altera outros servidores;
-3. copia `skills/dart-network-mcp/SKILL.md` para `~/.claude/skills/dart-network-mcp/` (`--claude`) e/ou `~/.cursor/skills/dart-network-mcp/` (`--cursor`). `--fresh` remove as duas cópias antes.
+3. copia `skills/dart-network-mcp/SKILL.md` para `~/.claude/skills/dart-network-mcp/` (`--claude`) e/ou `~/.cursor/skills/dart-network-mcp/` (`--cursor`). `--fresh` remove as duas cópias antes;
+4. roda `dart_network_mcp --takeover`: encerra qualquer daemon ou proxy do MCP antigo em Dart, para só o Rust ficar rodando. Clientes ainda conectados ao Dart perdem a sessão; reconecte o MCP.
 
 Entrada do cliente: o install aponta direto para o binário. Cada cliente sobe o próprio processo, que sai quando o cliente fecha o stdin.
 
@@ -32,7 +36,7 @@ Entrada do cliente: o install aponta direto para o binário. Cada cliente sobe o
 }
 ```
 
-O servidor é **long-lived** enquanto o cliente está aberto. Chamadas one-shot mal observam o poll de 1s do HTTP profile. O SQLite vem do sistema (macOS já traz; em Linux instale `libsqlite3`). Sem Docker, o processo fala com a VM e o DTD em `127.0.0.1` do próprio host.
+O comando `dart_network_mcp` é um proxy stdio: todos os clientes compartilham **um único daemon** por diretório de dados (`daemon.json` + lock), que sobe no primeiro cliente e sai 30 s após o último. O servidor é **long-lived** enquanto o cliente está aberto. Chamadas one-shot mal observam o poll de 1s do HTTP profile. O SQLCipher vem compilado dentro do binário. Sem Docker, o processo fala com a VM e o DTD em `127.0.0.1` do próprio host.
 
 ## Dados e privacidade
 
@@ -44,9 +48,9 @@ Diretório de dados:
 | 2 | `%LOCALAPPDATA%\dart-network-mcp` (se `LOCALAPPDATA` existir) |
 | 3 | `~/.local/share/dart-network-mcp` |
 
-SQLite em `network.sqlite`; bodies e headers em `bodies/`; exports em `exports/`.
+Tudo cifrado em `network.sqlite` (headers e bodies incluídos); exports em `exports/`. O banco usa o formato SQLCipher 4 (compatível com ferramentas SQLCipher) com chave raw de 256 bits; bancos em texto puro são cifrados na abertura. O banco legado do MCP em Dart (cifra ChaCha20) **não** é convertido: o arquivo é movido para `network.sqlite.unreadable` (com `-wal`/`-shm` se houver; nunca apagado) e um banco novo é criado.
 
-O SQLite guarda só metadados curtos. Headers e bodies completos (`Authorization`, cookies, etc.) ficam em arquivo. Trate o diretório de dados como credenciais. No Unix o diretório fica `0700` e o arquivo `0600`.
+Headers e bodies completos (`Authorization`, cookies, etc.) ficam sem mascaramento, mas dentro do banco cifrado. A chave fica no Keychain/`secret-tool`/DPAPI ou, como fallback, em `~/.config/dart-network-mcp/key` (0600). Sem a chave o banco não abre e o servidor não cria outra. Os exports são texto puro: 0600 e apagados após 24h. No Unix o diretório fica `0700` e o arquivo `0600`.
 
 `delete_session` e a varredura de TTL apagam as linhas daquela sessão, a pasta `bodies/` correspondente e os exports cujo nome contém o hash de 8 hex SHA-1 da `vmUri`.
 
@@ -223,6 +227,7 @@ Sucesso:
 - Sessão `live` já existente: devolve a sessão sem segundo socket.
 - Sessão `history` cujo socket volta: passa a `live` e mantém as linhas.
 - Falha de conexão: `attach_failed` (não cria linha).
+- Só aceita hosts loopback (`127.0.0.1`, `localhost`, `::1`). Qualquer outro host responde `host_not_allowed`, sem abrir socket. `DART_NETWORK_MCP_ALLOW_REMOTE=1` no ambiente do servidor libera outros hosts.
 
 ```mermaid
 classDiagram
@@ -401,15 +406,17 @@ flowchart TB
 }
 ```
 
+Body vazio (0 bytes) vem como `requestBody` / `responseBody` = `""` com encoding `utf8` e size 0, não como campo ausente. Campo ausente só quando não há body gravado.
+
 Sem `startTime` e com mais de uma linha para o mesmo `requestId`: `ambiguous_request` com `error.startTimes`, sem abrir arquivo e sem bodies.
 
-O teto da resposta de sucesso é **100000 caracteres** do `jsonEncode` do objeto. Enquanto passar desse comprimento, omite nesta ordem:
+O teto da resposta de sucesso é **100000 caracteres** do `jsonEncode` do objeto. Um body com mais de 100000 bytes nunca vai inline: sai em pedaços de 30000 bytes em base64 (`responseBodyChunk`, `responseBodyChunkEncoding`, `responseBodyOffset`, `responseBodyNextOffset`; idem `request*`). Para o pedaço seguinte, repita a chamada com `responseBodyOffset` / `requestBodyOffset` = `NextOffset` até ele vir `null`. Se mesmo assim o JSON passar do teto, vira pedaço nesta ordem:
 
 1. `responseBody` e `responseBodyEncoding`
 2. `requestBody` e `requestBodyEncoding`
-3. `requestHeaders` e `responseHeaders`
+3. `requestHeaders` e `responseHeaders` (somem, sem substituto)
 
-Cada omissão coloca o path daquele arquivo e tira o valor inline. Path de um campo só aparece quando esse campo foi omitido. Os sizes e o metadado da linha permanecem.
+Os sizes e o metadado da linha permanecem. Não há mais campos de caminho de arquivo.
 
 ```mermaid
 classDiagram
@@ -503,7 +510,7 @@ Padrão igual ao "Copy as cURL (bash)" do Chrome: `curl 'url'` + um `-H` por lin
 
 Flags para enxugar: `includeBody=false`, `includeHeaders=false`, `dropNoiseHeaders=true` (remove `content-length`, `host`, `connection`, `user-agent`, `accept-encoding`, `accept-language`, `sec-*`), `multiline=false`. Flags valem para o lote todo.
 
-Única exceção ao "completo": quando o corpo da request não cabe no teto de 100000 caracteres da resposta, ele vira `--data-binary '@<caminho do arquivo gravado>'`.
+Única exceção ao "completo": quando o corpo da request não cabe no teto de 100000 caracteres da resposta, o curl sai sem corpo e o item traz `"bodyOmitted": true`. Para o corpo inteiro use `get_request` com `requestBodyOffset` ou um export.
 
 ### `export_har` / `export_devtools_json`
 
@@ -519,7 +526,7 @@ Flags para enxugar: `includeBody=false`, `includeHeaders=false`, `dropNoiseHeade
 }
 ```
 
-Arquivo no host: `<dataDir>/exports/dart_network_mcp_<yyyyMMddTHHmmss>_<8 hex SHA-1 de vmUri>.har` ou `.json`. Timestamp local. Zero requests ainda gera arquivo válido. O arquivo é escrito request por request; o processo não acumula todos os bodies num único documento em memória.
+Arquivo no host: `<dataDir>/exports/dart_network_mcp_<yyyyMMddTHHmmss>_<8 hex SHA-1 de vmUri>.har` ou `.json`. Timestamp em UTC. Headers com lista de valores saem unidos por `", "` (`a, b`). Zero requests ainda gera arquivo válido. O arquivo é escrito request por request; o processo não acumula todos os bodies num único documento em memória.
 
 No snapshot DevTools, `connectedApp.isFlutterApp` só é true com sessão **live** que registrue `ext.flutter.*`. Em history pura fica `false`.
 
@@ -640,12 +647,12 @@ flowchart TB
 **Parâmetros:** `get_retention` não recebe argumento. `set_retention` recebe `days` (inteiro ≥ 1).
 
 ```json
-{ "retentionDays": 90 }
+{ "retentionDays": 7 }
 ```
 
-Banco novo usa 90 dias. `days` menor que 1, ausente ou de outro tipo: `invalid_params`. `get_retention` não dispara varredura. `set_retention` válido grava e varre uma vez. A varredura também roda na subida do processo e a cada 60 minutos.
+Banco novo usa 7 dias (bancos antigos com mais de 7 são rebaixados a 7 uma vez). `days` menor que 1, ausente ou de outro tipo: `invalid_params`. `get_retention` não dispara varredura. `set_retention` válido grava e varre uma vez. A varredura também roda na subida do processo e a cada 60 minutos.
 
-Sessão `live` não é apagada. Sessão `history` é apagada quando `disconnectedAt` não é nulo e a idade até o relógio é maior ou igual a `days`. Junto saem as requests, a pasta `bodies/` e os exports daquela sessão.
+Sessão `live` não é apagada. Sessão `history` é apagada quando `disconnectedAt` não é nulo e a idade até o relógio é maior ou igual a `days`. Junto saem as requests, headers/bodies e os exports daquela sessão. Exports `dart_network_mcp_*` com mais de 24h também são apagados a cada varredura.
 
 ```mermaid
 classDiagram
@@ -676,7 +683,7 @@ flowchart TB
   subgraph tratamento [Tratamento]
     t1{"days inteiro e maior ou igual a 1?"}
     t2["invalid_params"]
-    t3["grava retentionDays, padrão 90"]
+    t3["grava retentionDays, padrão 7"]
     t4["varre agora, na subida e a cada hora"]
     t5{"history e disconnectedAt passou do prazo?"}
     t6["apaga linhas, pasta bodies e exports"]
@@ -705,7 +712,7 @@ Companions: `requestBodyEncoding` e `responseBodyEncoding`.
 | `utf8` | Texto UTF-8 que não é JSON (inclui JSON truncado no meio) |
 | `base64` | Bytes que não são UTF-8 válido |
 
-Não há corte de body na gravação: o arquivo guarda os bytes inteiros. O teto de **100000 caracteres** aplica-se só ao JSON de `get_request`, com a ordem de omissão acima. HAR / DevTools JSON **não** usam esses companions: body fica texto ou base64 no formato do arquivo. O `dart:io` já entrega body descomprimido — não há gunzip extra.
+Não há corte de body na gravação: o banco guarda os bytes inteiros. O teto de **100000 caracteres** aplica-se só ao JSON de `get_request`, com a ordem de omissão acima. HAR / DevTools JSON **não** usam esses companions: body fica texto ou base64 no formato do arquivo. O `dart:io` já entrega body descomprimido — não há gunzip extra.
 
 ## Erros
 
@@ -715,25 +722,11 @@ Não há corte de body na gravação: o arquivo guarda os bytes inteiros. O teto
 | `request_not_found` | request ausente |
 | `ambiguous_request` | vários `startTime` sem parâmetro |
 | `attach_failed` | socket não conectou |
+| `host_not_allowed` | `attach_vm` com host fora do loopback (ver `DART_NETWORK_MCP_ALLOW_REMOTE`) |
 | `history_requires_flag` | sessão `history` sem `includeHistory` |
 | `http_profile_unavailable` | VM sem profiler `dart:io` (ex.: alguns alvos web) |
 | `sqlite_busy` | lock SQLite após `busy_timeout` 5s |
 | `invalid_params` | argumento inválido/ausente no entrypoint stdio |
-
-## App exemplo
-
-```bash
-cd example
-flutter devices
-flutter run -d <id>   # iOS, Android ou desktop — não web para o profiler
-```
-
-- `main` liga `HttpClient.enableTimelineLogging` **antes** do `runApp`.
-- Abertura: `GET /posts/1`, `/users/1`, `/albums/1` em paralelo contra `https://jsonplaceholder.typicode.com`.
-- A cada 5s: lote `POST`/`PUT`/`PATCH` ou `DELETE` + dois GETs.
-- Pausar na UI segura o lote seguinte.
-
-Com o MCP instalado, a descoberta costuma anexar sozinha. Confira com `list_sessions` / `list_requests`. Se a sessão não aparecer, use `attach_vm` com a URI do console.
 
 ## Referências
 
