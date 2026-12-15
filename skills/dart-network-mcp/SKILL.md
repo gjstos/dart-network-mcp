@@ -31,4 +31,4 @@ Headers e bodies podem ter `Authorization`, cookies e tokens, e os exports tamb�
 
 ## Limpeza
 
-`delete_session(vmUri)` apaga sessão, bodies e exports. `get_retention` / `set_retention(days)` controlam por quanto tempo sessões `history` ficam (padrão 90 dias). Só mexa nisso se o usuário pedir.
+`delete_session(vmUri)` apaga sessão, bodies e exports. `get_retention` / `set_retention(days)` controlam por quanto tempo sessões `history` ficam (padrão 7 dias). Só mexa nisso se o usuário pedir.
