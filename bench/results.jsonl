@@ -1,0 +1,10 @@
+{"impl": "rust", "apps": 1, "rate": 20.0, "body": 4096, "secs": 20, "rss_peak_mb": 9.2, "cpu_pct": 1.5, "persisted": 423, "expected_approx": 430, "get_request_ok": true}
+{"impl": "dart", "apps": 1, "rate": 20.0, "body": 4096, "secs": 20, "rss_peak_mb": 102.7, "cpu_pct": 3.7, "persisted": 424, "expected_approx": 430, "get_request_ok": true}
+{"impl": "rust", "apps": 5, "rate": 20.0, "body": 4096, "secs": 20, "rss_peak_mb": 14.3, "cpu_pct": 5.2, "persisted": 2095, "expected_approx": 2150, "get_request_ok": true}
+{"impl": "dart", "apps": 5, "rate": 20.0, "body": 4096, "secs": 20, "rss_peak_mb": 107.8, "cpu_pct": 8.4, "persisted": 2115, "expected_approx": 2150, "get_request_ok": true}
+{"impl": "rust", "apps": 10, "rate": 20.0, "body": 4096, "secs": 20, "rss_peak_mb": 17.8, "cpu_pct": 7.8, "persisted": 4190, "expected_approx": 4300, "get_request_ok": true}
+{"impl": "dart", "apps": 10, "rate": 20.0, "body": 4096, "secs": 20, "rss_peak_mb": 121.4, "cpu_pct": 13.6, "persisted": 4218, "expected_approx": 4300, "get_request_ok": true}
+{"impl": "rust", "apps": 20, "rate": 20.0, "body": 4096, "secs": 20, "rss_peak_mb": 21.9, "cpu_pct": 15.4, "persisted": 8323, "expected_approx": 8600, "get_request_ok": true}
+{"impl": "dart", "apps": 20, "rate": 20.0, "body": 4096, "secs": 20, "rss_peak_mb": 97.5, "cpu_pct": 21.2, "persisted": 8458, "expected_approx": 8600, "get_request_ok": true}
+{"impl": "rust", "apps": 10, "rate": 10.0, "body": 65536, "secs": 20, "rss_peak_mb": 70.5, "cpu_pct": 24.6, "persisted": 2070, "expected_approx": 2150, "get_request_ok": true}
+{"impl": "dart", "apps": 10, "rate": 10.0, "body": 65536, "secs": 20, "rss_peak_mb": 92.1, "cpu_pct": 33.0, "persisted": 2087, "expected_approx": 2150, "get_request_ok": true}

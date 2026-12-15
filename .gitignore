@@ -25,3 +25,7 @@ graphify-out/
 
 # Agent working state (specs/plans ficam em .docs/)
 .superpowers/
+
+# Rust
+target/
+target-*/
