@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Compila e instala o dart-network-mcp a partir deste checkout (macOS, Linux, Git Bash). Precisa de cargo e python3.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -9,23 +10,15 @@ INSTALL_FRESH=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --claude)
-      INSTALL_CLAUDE=true
-      shift
-      ;;
-    --cursor)
-      INSTALL_CURSOR=true
-      shift
-      ;;
-    --fresh)
-      INSTALL_FRESH=true
-      shift
-      ;;
+    --claude) INSTALL_CLAUDE=true ;;
+    --cursor) INSTALL_CURSOR=true ;;
+    --fresh) INSTALL_FRESH=true ;;
     *)
       echo "Unknown flag: $1" >&2
       exit 2
       ;;
   esac
+  shift
 done
 
 if ! $INSTALL_CLAUDE && ! $INSTALL_CURSOR; then
@@ -39,17 +32,7 @@ if [[ -z "$home" ]]; then
   exit 1
 fi
 
-resolve_data_dir() {
-  if [[ -n "${DART_NETWORK_MCP_DATA:-}" ]]; then
-    printf '%s' "$DART_NETWORK_MCP_DATA"
-    return
-  fi
-  if [[ -n "${LOCALAPPDATA:-}" ]]; then
-    printf '%s' "${LOCALAPPDATA}/dart-network-mcp"
-    return
-  fi
-  printf '%s' "$home/.local/share/dart-network-mcp"
-}
+command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 1; }
 
 is_windows_msys() {
   case "$(uname -s 2>/dev/null)" in
@@ -58,130 +41,148 @@ is_windows_msys() {
   esac
 }
 
-data_dir="$(resolve_data_dir)"
-
-remove_server_data_dir() {
-  local dir="$1"
-  case "$(basename "$dir")" in
-    dart-network-mcp | dart-vm-mcp) rm -rf "$dir" ;;
-  esac
+# Sem cargo, oferece o rustup oficial (só com confirmação; DNM_ASSUME_YES=1 aceita sem perguntar).
+ensure_cargo() {
+  [[ -f "$HOME/.cargo/env" ]] && . "$HOME/.cargo/env"
+  command -v cargo >/dev/null 2>&1 && return 0
+  echo "Rust (cargo) not found. It is required to build dart-network-mcp." >&2
+  local ans=n
+  if [[ "${DNM_ASSUME_YES:-}" == "1" ]]; then
+    ans=y
+  elif [[ -t 0 ]]; then
+    read -r -p "Install Rust now via https://sh.rustup.rs? [y/N] " ans
+  fi
+  if [[ "$ans" != [yY]* ]]; then
+    echo "Install it with: curl https://sh.rustup.rs -sSf | sh   (then re-run this script)" >&2
+    return 1
+  fi
+  curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal || return 1
+  . "$HOME/.cargo/env"
+  if [[ "$(uname -s)" == "Darwin" ]] && ! xcode-select -p >/dev/null 2>&1; then
+    echo "macOS also needs the Command Line Tools: run 'xcode-select --install' and re-run this script." >&2
+    return 1
+  fi
 }
 
-legacy_data_dir() {
-  if [[ -n "${LOCALAPPDATA:-}" ]]; then
-    printf '%s' "${LOCALAPPDATA}/dart-vm-mcp"
-    return
-  fi
-  printf '%s' "$home/.local/share/dart-vm-mcp"
-}
-
-strip_agent_config() {
-  local target="$1"
-  if [[ -f "$target" ]]; then
-    dart run "$SCRIPT_DIR/tool/merge_mcp_config.dart" --strip "$target"
-  fi
-}
-
-# The server used to ship as a Docker image; clear what older installs left.
-# The profile lives in docker's own config, so it goes even with the daemon
-# off; containers and images need the daemon.
-fresh_clean_docker() {
-  command -v docker >/dev/null 2>&1 || return 0
-  docker mcp profile remove dart-network-mcp >/dev/null 2>&1 || true
-  if ! docker info >/dev/null 2>&1; then
-    echo "Docker is not running: old dart-network-mcp images/containers were left in place." >&2
-    return 0
-  fi
-  local id image
-  local ids
-  local -a drop=()
-  ids="$(docker ps -aq)"
-  if [[ -n "$ids" ]]; then
-    for id in $ids; do
-      image="$(docker inspect -f '{{.Config.Image}}' "$id")"
-      case "$image" in
-        dart-network-mcp:local | dart-vm-mcp:local) drop+=("$id") ;;
-      esac
-    done
-    if ((${#drop[@]})); then
-      docker rm -f "${drop[@]}" >/dev/null
-    fi
-  fi
-  docker rmi dart-network-mcp:local dart-vm-mcp:local >/dev/null 2>&1 || true
+build_from_source() {
+  local out="$1"
+  ensure_cargo || return 1
+  [[ -f "$SCRIPT_DIR/Cargo.toml" ]] || { echo "No Cargo.toml next to install.sh" >&2; return 1; }
+  (cd "$SCRIPT_DIR" && cargo build --release)
+  local target_dir="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}" ext=""
+  is_windows_msys && ext=".exe"
+  local built="$target_dir/release/dart_network_mcp$ext"
+  [[ -f "$built" ]] || built="$target_dir/release/dnm$ext"
+  cp "$built" "$out"
 }
 
 skill_name="dart-network-mcp"
 
-# The skill teaches agents the tool workflow; it ships with the server so one
-# install gives both. Copied, not linked, so the repo can move after install.
+fetch_skill() {
+  cp "$SCRIPT_DIR/skills/$skill_name/SKILL.md" "$1"
+}
+
 install_skill() {
   local dest="$1/$skill_name"
   mkdir -p "$dest"
-  cp "$SCRIPT_DIR/skills/$skill_name/SKILL.md" "$dest/SKILL.md"
+  cp "$tmp/SKILL.md" "$dest/SKILL.md"
+}
+
+# Merge seguro: mantém os outros servidores, troca o nosso e remove o nome legado dart-vm-mcp.
+edit_config() {
+  local mode="$1" target="$2" command_path="${3:-}"
+  python3 -I - "$mode" "$target" "$command_path" <<'PY'
+import json, os, sys
+
+mode, target, command = sys.argv[1:4]
+if mode == "strip" and not os.path.isfile(target):
+    sys.exit(0)
+config = {}
+if os.path.isfile(target):
+    with open(target) as f:
+        config = json.load(f)
+servers = config.get("mcpServers")
+servers = dict(servers) if isinstance(servers, dict) else {}
+servers.pop("dart-vm-mcp", None)
+if mode == "strip":
+    servers.pop("dart-network-mcp", None)
+else:
+    servers["dart-network-mcp"] = {"command": command, "args": []}
+config["mcpServers"] = servers
+os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+with open(target, "w") as f:
+    json.dump(config, f, indent=2)
+PY
+}
+
+data_dir="${DART_NETWORK_MCP_DATA:-}"
+if [[ -z "$data_dir" ]]; then
+  if [[ -n "${LOCALAPPDATA:-}" ]]; then
+    data_dir="$LOCALAPPDATA/dart-network-mcp"
+  else
+    data_dir="$home/.local/share/dart-network-mcp"
+  fi
+fi
+
+fresh_clean_docker() {
+  command -v docker >/dev/null 2>&1 || return 0
+  docker mcp profile remove dart-network-mcp >/dev/null 2>&1 || true
+  docker info >/dev/null 2>&1 || return 0
+  local id image
+  for id in $(docker ps -aq); do
+    image="$(docker inspect -f '{{.Config.Image}}' "$id")"
+    case "$image" in
+      dart-network-mcp:local | dart-vm-mcp:local) docker rm -f "$id" >/dev/null ;;
+    esac
+  done
+  docker rmi dart-network-mcp:local dart-vm-mcp:local >/dev/null 2>&1 || true
 }
 
 if $INSTALL_FRESH; then
-  strip_agent_config "$home/.claude.json"
-  strip_agent_config "$home/.cursor/mcp.json"
+  edit_config strip "$home/.claude.json"
+  edit_config strip "$home/.cursor/mcp.json"
   rm -rf "$home/.claude/skills/$skill_name" "$home/.cursor/skills/$skill_name"
-  remove_server_data_dir "$data_dir"
-  remove_server_data_dir "$(legacy_data_dir)"
-  rm -f \
-    "$home/.docker/mcp/catalogs/dart-network-mcp.yaml" \
-    "$home/.docker/mcp/catalogs/dart-vm-mcp.yaml"
-  if [[ -z "${DART_NETWORK_MCP_INSTALL_SKIP_DOCKER:-}" ]]; then
-    fresh_clean_docker
-  fi
+  for d in "$data_dir" "$(dirname "$data_dir")/dart-vm-mcp"; do
+    case "$(basename "$d")" in dart-network-mcp | dart-vm-mcp) rm -rf "$d" ;; esac
+  done
+  rm -f "$home/.docker/mcp/catalogs/dart-network-mcp.yaml" "$home/.docker/mcp/catalogs/dart-vm-mcp.yaml"
+  [[ -n "${DART_NETWORK_MCP_INSTALL_SKIP_DOCKER:-}" ]] || fresh_clean_docker
 fi
 
 bin_dir="${DART_NETWORK_MCP_BIN_DIR:-$home/.local/bin}"
 bin_name="dart_network_mcp"
-if is_windows_msys; then
-  bin_name="dart_network_mcp.exe"
-fi
+is_windows_msys && bin_name="dart_network_mcp.exe"
 bin_path="$bin_dir/$bin_name"
 
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/dnm-install.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+
+# Tudo é preparado e conferido em $tmp antes de tocar no instalado.
+staged="$tmp/$bin_name"
+build_from_source "$staged"
+chmod 755 "$staged"
+fetch_skill "$tmp/SKILL.md" || exit 1
+
 mkdir -p "$data_dir" "$bin_dir"
+is_windows_msys || chmod 700 "$data_dir"
 
-if is_windows_msys; then
-  if command -v icacls >/dev/null 2>&1 && [[ -n "${USERNAME:-}" ]]; then
-    icacls "$data_dir" /inheritance:r /grant:r "${USERNAME}:(OI)(CI)F" >/dev/null
-  fi
-else
-  chmod 700 "$data_dir"
-fi
-
-if [[ -z "${DART_NETWORK_MCP_INSTALL_SKIP_BUILD:-}" ]]; then
-  (
-    cd "$SCRIPT_DIR"
-    dart compile exe bin/dart_network_mcp.dart -o "$bin_path"
-  )
-fi
-
-export INSTALL_BIN_PATH="$bin_path"
-
-client_entry_json() {
-  python3 - <<'PY'
-import json
-import os
-
-print(json.dumps({"command": os.environ["INSTALL_BIN_PATH"], "args": []}))
-PY
-}
-
-merge_client_config() {
-  local target="$1"
-  local entry
-  entry="$(client_entry_json)"
-  dart run "$SCRIPT_DIR/tool/merge_mcp_config.dart" "$target" "$entry"
-}
+# Remove antes de copiar: o macOS mata binário assinado sobrescrito no mesmo inode.
+rm -f "$bin_path"
+cp "$staged" "$bin_path"
 
 if $INSTALL_CLAUDE; then
-  merge_client_config "$home/.claude.json"
+  edit_config merge "$home/.claude.json" "$bin_path"
   install_skill "$home/.claude/skills"
 fi
-
 if $INSTALL_CURSOR; then
-  merge_client_config "$home/.cursor/mcp.json"
+  edit_config merge "$home/.cursor/mcp.json" "$bin_path"
   install_skill "$home/.cursor/skills"
 fi
+
+# Garante que não sobra MCP legado (Dart) rodando; o daemon antigo é derrubado aqui.
+if ! "$bin_path" --takeover; then
+  echo "Installed, but '$bin_path --takeover' failed; run it manually." >&2
+  exit 1
+fi
+
+echo "Installed $bin_path. Reconnect the MCP in Claude (e.g. /mcp) so it uses the new version."
