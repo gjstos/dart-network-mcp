@@ -32,3 +32,7 @@ Headers e bodies podem ter `Authorization`, cookies e tokens, e os exports tamb�
 ## Limpeza
 
 `delete_session(vmUri)` apaga sessão, bodies e exports. `get_retention` / `set_retention(days)` controlam por quanto tempo sessões `history` ficam (padrão 7 dias). Só mexa nisso se o usuário pedir.
+
+## Atualização
+
+Se uma resposta avisar que há versão nova do dart-network-mcp, conte ao usuário e pergunte se ele quer atualizar. Só com o ok dele chame `update_mcp(userApproved: true)`. Com `updating`, chame de novo até `updated`; não é preciso reconectar.

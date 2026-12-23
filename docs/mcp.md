@@ -16,7 +16,7 @@ git clone https://github.com/gjstos/dart-network-mcp.git && cd dart-network-mcp
 ./install.sh --fresh --claude --cursor
 ```
 
-Não há release nem binário pré-compilado: a distribuição é o clone, e o binário é compilado localmente (Rust). Para atualizar, rode `dart_network_mcp --upgrade` (`git pull --ff-only` no clone, `cargo build --release`, troca do binário e `--takeover`) e reconecte o MCP. `--check-update` só diz se o clone está atrás do remoto.
+Não há release nem binário pré-compilado: a distribuição é o clone, e o binário é compilado localmente (Rust). Para atualizar, rode `dart_network_mcp --upgrade` (`git pull --ff-only` no clone, `cargo build --release`, troca do binário e `--takeover`); os clientes abertos se reconectam sozinhos. `--check-update` só diz se o binário instalado está atrás do remoto. O agente também pode atualizar com [`update_mcp`](#update_mcp).
 
 `--fresh` roda antes do install. Limpa os dois agentes (Claude e Cursor) e o diretório de dados. Se o Docker estiver disponível, também remove resquícios de instalações antigas: catálogos `dart-network-mcp.yaml` e `dart-vm-mcp.yaml`, o profile Docker e os containers e imagens `dart-network-mcp:local` e `dart-vm-mcp:local`. Outros servidores MCP ficam no JSON. A instalação seguinte vale só para as flags `--claude` / `--cursor` passadas junto.
 
@@ -25,7 +25,7 @@ Pelo menos uma flag é obrigatória. O script:
 1. compila o servidor com `cargo build --release` e instala em `$DART_NETWORK_MCP_BIN_DIR` (padrão `~/.local/bin/dart_network_mcp`); o SQLCipher vai vendorizado dentro do binário;
 2. mescla a entrada `dart-network-mcp` no cliente e tira a entrada antiga `dart-vm-mcp`. Não altera outros servidores;
 3. copia `skills/dart-network-mcp/SKILL.md` para `~/.claude/skills/dart-network-mcp/` (`--claude`) e/ou `~/.cursor/skills/dart-network-mcp/` (`--cursor`). `--fresh` remove as duas cópias antes;
-4. roda `dart_network_mcp --takeover`: encerra qualquer daemon ou proxy do MCP antigo em Dart, para só o Rust ficar rodando. Clientes ainda conectados ao Dart perdem a sessão; reconecte o MCP.
+4. roda `dart_network_mcp --takeover`: encerra qualquer daemon ou proxy do MCP antigo em Dart, para só o Rust ficar rodando. Clientes ainda conectados ao Dart perdem a sessão; reconecte o MCP. Proxies Rust não são encerrados: eles se registram em `<dados>/running/`.
 
 Entrada do cliente: o install aponta direto para o binário. Cada cliente sobe o próprio processo, que sai quando o cliente fecha o stdin.
 
@@ -700,6 +700,24 @@ flowchart TB
   t5 -->|não| t7
   t3 --> s1
 ```
+
+### `update_mcp`
+
+Atualiza o servidor pelo clone de onde ele foi compilado e o reinicia. Baixa e executa código novo: pergunte ao usuário antes.
+
+**Parâmetros:** `userApproved` (boolean, obrigatório): `true` só se o usuário concordou. Sem isso, `invalid_params`.
+
+**Sucesso:** `{ "status": "…" }`
+
+| `status` | Significado |
+|---|---|
+| `up_to_date` | O binário instalado já é o mais novo. |
+| `updating` | O build passou de 45 s e continua; chame de novo para acompanhar. |
+| `updated` | Binário trocado. O daemon reinicia em 1 s e a conexão continua. |
+
+**Erro:** `update_failed`, com o fim da saída do `git` ou do `cargo`. A versão instalada continua no lugar.
+
+O aviso de versão nova chega em `instructions` (no `initialize`) e como um segundo item de `content` na próxima tool, uma vez por conexão. Chamadas em andamento quando o daemon reinicia voltam com o erro JSON-RPC `-32000`.
 
 ## Decode de body
 
