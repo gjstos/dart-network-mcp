@@ -72,11 +72,17 @@ pub fn read_daemon_info(dir: &Path) -> Option<DaemonInfo> {
     })
 }
 
+/// Resolved once at startup: after an upgrade Linux reports the replaced file as "(deleted)".
+pub fn exe_path() -> Option<&'static Path> {
+    static EXE: OnceLock<Option<PathBuf>> = OnceLock::new();
+    EXE.get_or_init(|| std::env::current_exe().ok()).as_deref()
+}
+
+/// Identifies the binary installed now, which may be newer than the running process.
 /// A daemon left over from an older install must not keep serving new clients.
 pub fn current_build_id() -> String {
-    let meta = std::env::current_exe().and_then(std::fs::metadata);
-    match meta {
-        Ok(m) => {
+    match exe_path().and_then(|p| std::fs::metadata(p).ok()) {
+        Some(m) => {
             let ms = m
                 .modified()
                 .ok()
@@ -84,7 +90,7 @@ pub fn current_build_id() -> String {
                 .map_or(0, |d| d.as_millis());
             format!("rust-{}-{}-{}", env!("CARGO_PKG_VERSION"), m.len(), ms)
         }
-        Err(_) => "rust-unknown".to_string(),
+        None => "rust-unknown".to_string(),
     }
 }
 
@@ -309,6 +315,7 @@ pub async fn run(dir: PathBuf) -> i32 {
         store: store.clone(),
         data_dir: dir.clone(),
         manager: manager.clone(),
+        updates: Default::default(),
     });
     {
         let m = manager.clone();
@@ -369,7 +376,10 @@ pub async fn run(dir: PathBuf) -> i32 {
         }
     });
 
-    host.stop.notified().await;
+    tokio::select! {
+        _ = host.stop.notified() => {}
+        _ = core.updates.restart.notified() => {}
+    }
     accept.abort();
     if read_daemon_info(&host.dir).is_some_and(|i| i.pid == info.pid) {
         let _ = std::fs::remove_file(daemon_info_path(&host.dir));
@@ -390,6 +400,8 @@ fn spawn_background(core: Arc<Core>) {
             sweep(&c, "hourly").await;
         }
     });
+    let c = core.clone();
+    tokio::spawn(async move { c.updates.watch_remote().await });
     tokio::spawn(async move {
         // Runs after listen so old plaintext traffic never delays the server.
         let store = core.store.clone();

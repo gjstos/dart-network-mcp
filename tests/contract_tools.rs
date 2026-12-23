@@ -1,4 +1,4 @@
-// Contrato das 11 tools (docs/mcp.md): uma classe de equivalência por teste, fronteiras em pares.
+// Contrato das tools (docs/mcp.md): uma classe de equivalência por teste, fronteiras em pares.
 mod common;
 use common::*;
 use serde_json::{Value, json};
@@ -12,7 +12,7 @@ fn keys(v: &Value) -> Vec<String> {
 // ------------------------------------------------------------ tools/list
 
 #[tokio::test]
-async fn tools_list_has_the_11_tools() {
+async fn tools_list_has_every_tool() {
     let env = Env::new();
     let mut c = Client::spawn(&env).await;
     let mut n = c.tool_names().await;
@@ -29,6 +29,7 @@ async fn tools_list_has_the_11_tools() {
         "delete_session",
         "get_retention",
         "set_retention",
+        "update_mcp",
     ];
     want.sort();
     assert_eq!(n, want);

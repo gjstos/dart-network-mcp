@@ -3,6 +3,7 @@ use crate::core::Core;
 use crate::tools;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
@@ -42,14 +43,15 @@ pub async fn handle(core: &Core, msg: &Value) -> Option<Value> {
                 .get("protocolVersion")
                 .and_then(Value::as_str)
                 .unwrap_or(DEFAULT_PROTOCOL);
-            ok(
-                &id,
-                json!({
-                    "protocolVersion": version,
-                    "capabilities": {"tools": {}},
-                    "serverInfo": server_info(),
-                }),
-            )
+            let mut result = json!({
+                "protocolVersion": version,
+                "capabilities": {"tools": {"listChanged": true}},
+                "serverInfo": server_info(),
+            });
+            if let Some(notice) = core.updates.notice() {
+                result["instructions"] = json!(notice);
+            }
+            ok(&id, result)
         }
         "ping" => ok(&id, json!({})),
         "tools/list" => ok(&id, tools::tool_list()),
@@ -65,6 +67,19 @@ pub async fn handle(core: &Core, msg: &Value) -> Option<Value> {
         }
         _ => err(&id, -32601, &format!("method not found: {method}")),
     })
+}
+
+/// Adds the update notice to a tool result: a session may have started before the version existed.
+fn attach_notice(core: &Core, msg: &Value, reply: &mut Value, notified: &AtomicBool) {
+    if msg["method"] != "tools/call" || msg["params"]["name"] == "update_mcp" {
+        return;
+    }
+    if let Some(notice) = core.updates.notice()
+        && let Some(content) = reply["result"]["content"].as_array_mut()
+        && !notified.swap(true, Ordering::Relaxed)
+    {
+        content.push(json!({"type": "text", "text": notice}));
+    }
 }
 
 /// Serves one client until EOF; calls run concurrently, replies leave through a single writer.
@@ -83,6 +98,7 @@ where
             }
         }
     });
+    let notified = Arc::new(AtomicBool::new(false));
     let mut line = String::new();
     loop {
         line.clear();
@@ -98,8 +114,10 @@ where
             Ok(msg) => {
                 let core = core.clone();
                 let tx = tx.clone();
+                let notified = notified.clone();
                 tokio::spawn(async move {
-                    if let Some(reply) = handle(&core, &msg).await {
+                    if let Some(mut reply) = handle(&core, &msg).await {
+                        attach_notice(&core, &msg, &mut reply, &notified);
                         let _ = tx.send(reply);
                     }
                 });

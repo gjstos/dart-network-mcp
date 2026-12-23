@@ -1,20 +1,23 @@
-//! The 11 MCP tools (names, schemas, descriptions and results identical to Dart). Stream C1.
+//! The MCP tools: 11 identical to Dart (names, schemas, descriptions and results) plus `update_mcp`.
 use crate::core::{Core, tool_error};
 use crate::curl::build_curl;
 use crate::devtools::DevToolsWriter;
 use crate::har::{ExportableRequest, HarWriter, b64, dart_utf8_decode};
 use crate::store::{RequestFilter, RequestRecord, SessionRecord, Store, StoreError};
+use crate::upgrade::Progress;
 use serde_json::{Map, Value, json};
 use std::fs::{self, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const TOOL_RESPONSE_CHAR_BUDGET: i64 = 100_000;
 const MAX_CURL_BATCH: usize = 50;
 const BODY_CHUNK_BYTES: usize = 30_000;
 const EXPORT_MAX_AGE_MICROS: i64 = 24 * 3600 * 1_000_000;
 const EXPORT_PREFIX: &str = "dart_network_mcp_";
+/// Below the 60 s some clients allow for one call.
+const UPDATE_WAIT: Duration = Duration::from_secs(45);
 const VERSION: &str = "0.1.0";
 
 type R = Result<Value, Value>;
@@ -70,6 +73,10 @@ pub fn tool_list() -> Value {
         t("get_retention", "Return the session retention period in days", json!({}), &[]),
         t("set_retention", "Set the session retention period in days and sweep expired history",
           json!({"days": {"type": "integer"}}), &["days"]),
+        t("update_mcp",
+          "Update this MCP server to the newest version: pulls its clone, builds and restarts it. It downloads and runs new code, so ask the user first and call it only after they agree. A long build returns status \"updating\": call again to follow it. After \"updated\" the connection keeps working.",
+          json!({"userApproved": {"type": "boolean", "description": "true only if the user agreed to this update"}}),
+          &["userApproved"]),
     ]})
 }
 
@@ -130,6 +137,21 @@ fn required_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, Value> {
 
 async fn dispatch(core: &Core, name: &str, args: &Value) -> R {
     match name {
+        "update_mcp" => {
+            if arg(args, "userApproved") != Some(&Value::Bool(true)) {
+                return Err(invalid(
+                    "ask the user first, then pass userApproved=true if they agree",
+                ));
+            }
+            match core.updates.update(UPDATE_WAIT).await {
+                Ok(p) => Ok(json!({"status": match p {
+                    Progress::UpToDate => "up_to_date",
+                    Progress::Running => "updating",
+                    Progress::Updated => "updated",
+                }})),
+                Err(e) => Err(tool_error("update_failed", &e, json!({}))),
+            }
+        }
         "list_sessions" => {
             let state = match arg(args, "state") {
                 None | Some(Value::Null) => "live",
@@ -863,7 +885,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tool_list_has_eleven_tools_in_order() {
+    fn tool_list_is_in_order() {
         let l = tool_list();
         let names: Vec<&str> = l["tools"]
             .as_array()
@@ -884,7 +906,8 @@ mod tests {
                 "export_devtools_json",
                 "delete_session",
                 "get_retention",
-                "set_retention"
+                "set_retention",
+                "update_mcp"
             ]
         );
         assert_eq!(

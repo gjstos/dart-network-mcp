@@ -8,8 +8,8 @@ const ACCOUNT: &str = "data-key";
 
 /// A place that can hold the data key as a short string.
 trait SecretBackend {
-    /// None when nothing is stored or the backend is unavailable.
-    fn read(&self) -> Option<String>;
+    /// Ok(None) when nothing is stored; Err when the backend is unavailable or denies access.
+    fn read(&self) -> Result<Option<String>, String>;
     /// Err when the backend is unavailable.
     fn write(&self, value: &str) -> Result<(), String>;
 }
@@ -17,11 +17,13 @@ trait SecretBackend {
 struct FileBackend(PathBuf);
 
 impl SecretBackend for FileBackend {
-    fn read(&self) -> Option<String> {
-        // An empty file is a crash between create and write, not a stored value.
-        std::fs::read_to_string(&self.0)
-            .ok()
-            .filter(|t| !t.trim().is_empty())
+    fn read(&self) -> Result<Option<String>, String> {
+        match std::fs::read_to_string(&self.0) {
+            // An empty file is a crash between create and write, not a stored value.
+            Ok(t) => Ok(Some(t).filter(|t| !t.trim().is_empty())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", self.0.display())),
+        }
     }
 
     fn write(&self, value: &str) -> Result<(), String> {
@@ -48,11 +50,12 @@ impl SecretBackend for FileBackend {
 struct KeyringBackend;
 
 impl SecretBackend for KeyringBackend {
-    fn read(&self) -> Option<String> {
-        keyring::Entry::new(SERVICE, ACCOUNT)
-            .ok()?
-            .get_password()
-            .ok()
+    fn read(&self) -> Result<Option<String>, String> {
+        match keyring::Entry::new(SERVICE, ACCOUNT).and_then(|e| e.get_password()) {
+            Ok(v) => Ok(Some(v)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(format!("OS keystore: {e}")),
+        }
     }
 
     fn write(&self, value: &str) -> Result<(), String> {
@@ -69,13 +72,13 @@ struct SecretToolReadBackend;
 
 #[cfg(target_os = "linux")]
 impl SecretBackend for SecretToolReadBackend {
-    fn read(&self) -> Option<String> {
+    fn read(&self) -> Result<Option<String>, String> {
         let out = std::process::Command::new("secret-tool")
             .args(["lookup", "service", SERVICE, "account", ACCOUNT])
             .output()
-            .ok()?;
-        let text = String::from_utf8(out.stdout).ok()?.trim().to_string();
-        (out.status.success() && !text.is_empty()).then_some(text)
+            .map_err(|e| format!("secret-tool: {e}"))?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Ok((out.status.success() && !text.is_empty()).then_some(text))
     }
 
     fn write(&self, _value: &str) -> Result<(), String> {
@@ -89,8 +92,10 @@ struct DpapiReadBackend(PathBuf);
 
 #[cfg(windows)]
 impl SecretBackend for DpapiReadBackend {
-    fn read(&self) -> Option<String> {
-        let blob = std::fs::read_to_string(&self.0).ok()?;
+    fn read(&self) -> Result<Option<String>, String> {
+        let Ok(blob) = std::fs::read_to_string(&self.0) else {
+            return Ok(None);
+        };
         // The protected blob travels in the environment, not argv.
         let out = std::process::Command::new("powershell")
             .args([
@@ -101,9 +106,9 @@ impl SecretBackend for DpapiReadBackend {
             ])
             .env("DNM_SECRET", blob.trim())
             .output()
-            .ok()?;
-        let text = String::from_utf8(out.stdout).ok()?.trim().to_string();
-        (out.status.success() && !text.is_empty()).then_some(text)
+            .map_err(|e| format!("powershell: {e}"))?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Ok((out.status.success() && !text.is_empty()).then_some(text))
     }
 
     fn write(&self, _value: &str) -> Result<(), String> {
@@ -162,15 +167,23 @@ fn load_or_create(
     backends: &[Box<dyn SecretBackend>],
     key_required: bool,
 ) -> Result<[u8; 32], StoreError> {
+    let mut unreadable = Vec::new();
     for b in backends {
-        if let Some(v) = b.read() {
-            return parse_key(&v);
+        match b.read() {
+            Ok(Some(v)) => return parse_key(&v),
+            Ok(None) => {}
+            Err(e) => unreadable.push(e),
         }
     }
     if key_required {
-        return Err(StoreError::Key(
-            "encrypted database exists but its data key was not found in any key store; refusing to create a new one".into(),
-        ));
+        let detail = if unreadable.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", unreadable.join("; "))
+        };
+        return Err(StoreError::Key(format!(
+            "encrypted database exists but its data key was not found in any key store{detail}; refusing to create a new one"
+        )));
     }
     let mut key = [0u8; 32];
     getrandom::fill(&mut key)
@@ -189,6 +202,67 @@ fn load_or_create(
 /// Loads the 256-bit key; creates and stores one unless encrypted data already depends on it.
 pub fn load_or_create_key(_data_dir: &Path, key_required: bool) -> Result<[u8; 32], StoreError> {
     load_or_create(&default_backends(), key_required)
+}
+
+/// macOS ties a Keychain item to the exact build that wrote it: a rebuilt binary is a stranger and
+/// raises a password prompt. The build that still has access deletes the item and has `new_exe`
+/// write it again, so the new one becomes its owner.
+#[cfg(target_os = "macos")]
+pub fn hand_over(new_exe: &Path) -> Result<(), String> {
+    use std::io::Write;
+    if std::env::var_os("DART_NETWORK_MCP_KEY_FILE").is_some_and(|v| !v.is_empty()) {
+        return Ok(());
+    }
+    let Some(key) = KeyringBackend.read()? else {
+        return Ok(());
+    };
+    parse_key(&key).map_err(|e| e.to_string())?;
+    let adopt = || -> Result<(), String> {
+        let mut child = std::process::Command::new(new_exe)
+            .arg("--adopt-key")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        // Through stdin, never argv: other processes can read a command line.
+        let sent = child
+            .stdin
+            .take()
+            .map(|mut i| i.write_all(key.as_bytes()))
+            .unwrap_or(Ok(()));
+        let status = child.wait().map_err(|e| e.to_string())?;
+        sent.map_err(|e| e.to_string())?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("the new build could not store the data key".into())
+        }
+    };
+    keyring::Entry::new(SERVICE, ACCOUNT)
+        .and_then(|e| e.delete_credential())
+        .map_err(|e| e.to_string())?;
+    adopt().or_else(|e| {
+        KeyringBackend
+            .write(&key)
+            .map_err(|w| format!("{e}; restoring the data key also failed: {w}"))?;
+        Err(e)
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn hand_over(_new_exe: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+/// The receiving side of `hand_over`: the key arrives on stdin.
+pub fn adopt_from_stdin() -> Result<(), String> {
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map_err(|e| e.to_string())?;
+    parse_key(&text).map_err(|e| e.to_string())?;
+    // Never on top of an item another build owns.
+    if KeyringBackend.read()?.is_some() {
+        return Err("a data key is already stored".into());
+    }
+    KeyringBackend.write(text.trim())
 }
 
 #[cfg(test)]
@@ -237,6 +311,22 @@ mod tests {
     }
 
     #[test]
+    fn a_denied_key_store_is_named_in_the_error() {
+        struct Denied;
+        impl SecretBackend for Denied {
+            fn read(&self) -> Result<Option<String>, String> {
+                Err("OS keystore: denied".into())
+            }
+            fn write(&self, _: &str) -> Result<(), String> {
+                unreachable!()
+            }
+        }
+        let backends: Vec<Box<dyn SecretBackend>> = vec![Box::new(Denied)];
+        let err = load_or_create(&backends, true).unwrap_err().to_string();
+        assert!(err.contains("OS keystore: denied"), "{err}");
+    }
+
+    #[test]
     fn corrupt_stored_key_is_an_error_not_a_new_key() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("key");
@@ -265,8 +355,8 @@ mod tests {
     fn falls_back_to_next_backend_when_first_cannot_write() {
         struct Broken;
         impl SecretBackend for Broken {
-            fn read(&self) -> Option<String> {
-                None
+            fn read(&self) -> Result<Option<String>, String> {
+                Err("locked".into())
             }
             fn write(&self, _: &str) -> Result<(), String> {
                 Err("down".into())
