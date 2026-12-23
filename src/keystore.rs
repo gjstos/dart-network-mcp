@@ -160,16 +160,16 @@ fn parse_key(text: &str) -> Result<[u8; 32], StoreError> {
 
 fn load_or_create(
     backends: &[Box<dyn SecretBackend>],
-    database_exists: bool,
+    key_required: bool,
 ) -> Result<[u8; 32], StoreError> {
     for b in backends {
         if let Some(v) = b.read() {
             return parse_key(&v);
         }
     }
-    if database_exists {
+    if key_required {
         return Err(StoreError::Key(
-            "database exists but its data key was not found in any key store; refusing to create a new one".into(),
+            "encrypted database exists but its data key was not found in any key store; refusing to create a new one".into(),
         ));
     }
     let mut key = [0u8; 32];
@@ -186,9 +186,9 @@ fn load_or_create(
     ))
 }
 
-/// Loads the 256-bit key; creates and stores one only when no database exists yet.
-pub fn load_or_create_key(_data_dir: &Path, database_exists: bool) -> Result<[u8; 32], StoreError> {
-    load_or_create(&default_backends(), database_exists)
+/// Loads the 256-bit key; creates and stores one unless encrypted data already depends on it.
+pub fn load_or_create_key(_data_dir: &Path, key_required: bool) -> Result<[u8; 32], StoreError> {
+    load_or_create(&default_backends(), key_required)
 }
 
 #[cfg(test)]

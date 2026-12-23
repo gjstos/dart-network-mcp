@@ -124,7 +124,8 @@ fn open_keyed(path: &Path, key: &[u8; 32]) -> rusqlite::Result<Connection> {
     Ok(db)
 }
 
-fn can_read_plaintext(path: &Path) -> bool {
+/// True for a database without encryption, which therefore never had a key.
+pub(crate) fn can_read_plaintext(path: &Path) -> bool {
     Connection::open(path)
         .and_then(|db| {
             db.query_row("SELECT count(*) FROM sqlite_master", [], |r| {

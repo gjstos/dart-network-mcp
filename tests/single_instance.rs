@@ -170,6 +170,46 @@ fn two_proxies_share_one_daemon() {
     );
 }
 
+fn seed_database(env: &Env, key: Option<&str>) {
+    std::fs::create_dir_all(env.data()).unwrap();
+    let db = rusqlite::Connection::open(env.data().join("network.sqlite")).unwrap();
+    if let Some(k) = key {
+        db.pragma_update(None, "key", format!("x'{k}'")).unwrap();
+    }
+    db.execute_batch("CREATE TABLE marker (v TEXT); INSERT INTO marker VALUES ('kept');")
+        .unwrap();
+}
+
+/// Stores from the first Dart versions are plaintext and never had a key.
+#[test]
+fn plaintext_database_without_a_key_is_encrypted_and_served() {
+    let mut env = Env::new();
+    seed_database(&env, None);
+    let mut a = env.start();
+    let r = a.request(1, "initialize");
+    assert_eq!(r["result"]["serverInfo"]["name"], "dart-network-mcp");
+
+    let key = std::fs::read_to_string(env.tmp.path().join("key")).unwrap();
+    let db = rusqlite::Connection::open(env.data().join("network.sqlite")).unwrap();
+    db.pragma_update(None, "key", format!("x'{key}'")).unwrap();
+    let v: String = db
+        .query_row("SELECT v FROM marker", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, "kept");
+}
+
+#[test]
+fn encrypted_database_without_its_key_is_refused_and_left_alone() {
+    let env = Env::new();
+    seed_database(&env, Some(&"ab".repeat(32)));
+    let path = env.data().join("network.sqlite");
+    let before = std::fs::read(&path).unwrap();
+    let status = env.command().arg("--daemon").status().unwrap();
+    assert_eq!(status.code(), Some(1));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(!env.tmp.path().join("key").exists());
+}
+
 #[test]
 fn daemon_json_is_private() {
     use std::os::unix::fs::PermissionsExt;

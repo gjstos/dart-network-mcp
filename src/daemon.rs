@@ -1,7 +1,11 @@
 //! The one background process per data directory that owns the store, the VM sessions and discovery.
 use crate::core::Core;
 use crate::manager::Manager;
-use crate::{keystore, mcp, store::Store, takeover, tools};
+use crate::{
+    keystore, mcp,
+    store::{self, Store},
+    takeover, tools,
+};
 use serde_json::{Value, json};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -278,7 +282,9 @@ pub async fn run(dir: PathBuf) -> i32 {
     }
 
     let db_path = dir.join("network.sqlite");
-    let key = match keystore::load_or_create_key(&dir, db_path.exists()) {
+    // A plaintext database gets its first key here; only an encrypted one can have lost it.
+    let key_required = db_path.exists() && !store::can_read_plaintext(&db_path);
+    let key = match keystore::load_or_create_key(&dir, key_required) {
         Ok(k) => k,
         Err(e) => {
             log(&format!(
