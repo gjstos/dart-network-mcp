@@ -13,6 +13,8 @@ const EXE: &str = env!("CARGO_BIN_EXE_dnm");
 struct Env {
     tmp: tempfile::TempDir,
     clients: Vec<Child>,
+    exe: PathBuf,
+    vars: Vec<(&'static str, std::ffi::OsString)>,
 }
 
 impl Env {
@@ -22,6 +24,8 @@ impl Env {
         Env {
             tmp,
             clients: Vec::new(),
+            exe: EXE.into(),
+            vars: Vec::new(),
         }
     }
 
@@ -30,12 +34,14 @@ impl Env {
     }
 
     fn command(&self) -> Command {
-        let mut c = Command::new(EXE);
+        let mut c = Command::new(&self.exe);
         c.env("HOME", self.tmp.path().join("home"))
             .env("DART_NETWORK_MCP_DATA", self.data())
             .env("DART_NETWORK_MCP_KEY_FILE", self.tmp.path().join("key"))
             .env("DART_NETWORK_MCP_IDLE_EXIT_MS", "500")
-            .env_remove("LOCALAPPDATA");
+            .env_remove("LOCALAPPDATA")
+            .env_remove("DART_NETWORK_MCP_BIN_DIR")
+            .envs(self.vars.iter().map(|(k, v)| (k, v)));
         c
     }
 
@@ -95,8 +101,23 @@ struct Client {
 
 impl Client {
     fn request(&mut self, id: u64, method: &str) -> Value {
-        let msg = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": {
-            "protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}});
+        self.send(id, method, json!({
+            "protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}))
+    }
+
+    /// The content items of a tool result, as text.
+    fn call(&mut self, id: u64, tool: &str, args: Value) -> Vec<String> {
+        let r = self.send(id, "tools/call", json!({"name": tool, "arguments": args}));
+        let content = r["result"]["content"].as_array();
+        content
+            .unwrap_or_else(|| panic!("no content: {r}"))
+            .iter()
+            .map(|c| c["text"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    fn send(&mut self, id: u64, method: &str, params: Value) -> Value {
+        let msg = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         let stdin = self.stdin.as_mut().unwrap();
         writeln!(stdin, "{msg}").unwrap();
         stdin.flush().unwrap();
@@ -168,6 +189,46 @@ fn two_proxies_share_one_daemon() {
         alive(pid),
         "daemon outlives the idle timer while clients are connected"
     );
+}
+
+fn seed_database(env: &Env, key: Option<&str>) {
+    std::fs::create_dir_all(env.data()).unwrap();
+    let db = rusqlite::Connection::open(env.data().join("network.sqlite")).unwrap();
+    if let Some(k) = key {
+        db.pragma_update(None, "key", format!("x'{k}'")).unwrap();
+    }
+    db.execute_batch("CREATE TABLE marker (v TEXT); INSERT INTO marker VALUES ('kept');")
+        .unwrap();
+}
+
+/// Stores from the first Dart versions are plaintext and never had a key.
+#[test]
+fn plaintext_database_without_a_key_is_encrypted_and_served() {
+    let mut env = Env::new();
+    seed_database(&env, None);
+    let mut a = env.start();
+    let r = a.request(1, "initialize");
+    assert_eq!(r["result"]["serverInfo"]["name"], "dart-network-mcp");
+
+    let key = std::fs::read_to_string(env.tmp.path().join("key")).unwrap();
+    let db = rusqlite::Connection::open(env.data().join("network.sqlite")).unwrap();
+    db.pragma_update(None, "key", format!("x'{key}'")).unwrap();
+    let v: String = db
+        .query_row("SELECT v FROM marker", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, "kept");
+}
+
+#[test]
+fn encrypted_database_without_its_key_is_refused_and_left_alone() {
+    let env = Env::new();
+    seed_database(&env, Some(&"ab".repeat(32)));
+    let path = env.data().join("network.sqlite");
+    let before = std::fs::read(&path).unwrap();
+    let status = env.command().arg("--daemon").status().unwrap();
+    assert_eq!(status.code(), Some(1));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(!env.tmp.path().join("key").exists());
 }
 
 #[test]
@@ -368,4 +429,129 @@ fn a_proxy_replaces_a_legacy_daemon_with_a_rust_one() {
     assert_eq!(env.daemon_json().unwrap()["runtime"], "rust");
     drop(stdin);
     let _ = proxy.wait();
+}
+
+#[test]
+fn a_client_survives_the_loss_of_its_daemon() {
+    let mut env = Env::new();
+    let mut a = env.start();
+    a.request(1, "initialize");
+    let pid = daemon_pid(&env);
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    assert!(wait_for(Duration::from_secs(5), || !alive(pid)));
+    // Sent while no daemon runs: it is either served by the next one or answered with an error.
+    a.request(2, "ping");
+    assert_eq!(a.request(3, "ping")["result"], json!({}));
+    assert_ne!(daemon_pid(&env), pid);
+}
+
+fn sh(dir: &Path, script: &str) {
+    let out = Command::new("sh")
+        .args(["-ec", script])
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// An installed binary whose clone is one commit behind, with `cargo` replaced by a script.
+fn outdated_install(cargo: &str) -> Env {
+    use std::os::unix::fs::PermissionsExt;
+    let mut env = Env::new();
+    let root = env.tmp.path().to_path_buf();
+    let git = "git -c user.name=t -c user.email=t@t -c init.defaultBranch=main";
+    sh(
+        &root,
+        &format!(
+            "mkdir bin tools; {git} init -q origin; cd origin; {git} commit -q --allow-empty -m one; \
+             cd ..; git clone -q origin clone; cd origin; {git} commit -q --allow-empty -m two"
+        ),
+    );
+    let script = root.join("tools/cargo");
+    std::fs::write(&script, format!("#!/bin/sh\n{cargo}\n")).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.exe = root.join("bin/dart_network_mcp");
+    std::fs::copy(EXE, &env.exe).unwrap();
+    let path = format!(
+        "{}:{}",
+        root.join("tools").display(),
+        std::env::var("PATH").unwrap()
+    );
+    env.vars = vec![
+        ("DART_NETWORK_MCP_SOURCE_DIR", root.join("clone").into()),
+        ("CARGO_TARGET_DIR", root.join("target").into()),
+        ("NEW_BUILD", EXE.into()),
+        ("PATH", path.into()),
+    ];
+    env
+}
+
+#[test]
+fn update_mcp_swaps_the_binary_and_keeps_every_client_connected() {
+    let mut env = outdated_install(
+        r#"mkdir -p "$CARGO_TARGET_DIR/release"; cat "$NEW_BUILD" > "$CARGO_TARGET_DIR/release/dart_network_mcp""#,
+    );
+    let mut a = env.start();
+    let mut b = env.start();
+    a.request(1, "initialize");
+    b.request(1, "initialize");
+
+    let mut id = 1;
+    let mut notice = None;
+    assert!(
+        wait_for(Duration::from_secs(20), || {
+            id += 1;
+            notice = a.call(id, "get_retention", json!({})).get(1).cloned();
+            notice.is_some()
+        }),
+        "no update notice"
+    );
+    assert!(notice.unwrap().contains("update_mcp"));
+    assert_eq!(a.call(100, "get_retention", json!({})).len(), 1, "once");
+    let r = env.start().request(1, "initialize");
+    let hint = r["result"]["instructions"].as_str().unwrap();
+    assert!(hint.contains("update_mcp"));
+
+    let refused = a.call(101, "update_mcp", json!({}));
+    assert!(refused[0].contains("invalid_params"), "{refused:?}");
+
+    let old_daemon = daemon_pid(&env);
+    let proxies = env.pids_of_clients();
+    // Older than the new binary by more than the takeover tolerance.
+    std::thread::sleep(Duration::from_secs(3));
+    let r = a.call(102, "update_mcp", json!({"userApproved": true}));
+    assert_eq!(r, [r#"{"status":"updated"}"#]);
+    assert!(wait_for(Duration::from_secs(10), || !alive(old_daemon)));
+
+    a.request(103, "ping");
+    b.request(103, "ping");
+    assert_eq!(a.request(104, "ping")["result"], json!({}));
+    assert_eq!(b.request(104, "ping")["result"], json!({}));
+    assert_ne!(daemon_pid(&env), old_daemon);
+    assert!(proxies[..2].iter().all(|p| alive(*p)));
+    let r = a.call(105, "update_mcp", json!({"userApproved": true}));
+    assert_eq!(r, [r#"{"status":"up_to_date"}"#]);
+}
+
+#[test]
+fn a_failed_build_reports_the_error_and_keeps_the_installed_binary() {
+    let mut env = outdated_install("echo 'error: does not compile' >&2; exit 101");
+    let mut a = env.start();
+    a.request(1, "initialize");
+    let pid = daemon_pid(&env);
+    let r = a.call(2, "update_mcp", json!({"userApproved": true}));
+    assert!(r[0].contains("update_failed"), "{r:?}");
+    assert!(r[0].contains("does not compile"), "{r:?}");
+    assert_eq!(
+        std::fs::read(&env.exe).unwrap(),
+        std::fs::read(EXE).unwrap()
+    );
+    assert_eq!(a.request(3, "ping")["result"], json!({}));
+    assert_eq!(daemon_pid(&env), pid);
 }

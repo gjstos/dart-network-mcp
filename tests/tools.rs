@@ -26,6 +26,7 @@ fn setup() -> (tempfile::TempDir, Core) {
         })
         .unwrap();
     let core = Core {
+        updates: Default::default(),
         manager: std::sync::Arc::new(Manager::new(store.clone())),
         store,
         data_dir: dir.path().to_path_buf(),
@@ -71,8 +72,8 @@ fn bytes(n: usize) -> Vec<u8> {
 }
 
 #[test]
-fn list_has_eleven_tools() {
-    assert_eq!(tool_list()["tools"].as_array().unwrap().len(), 11);
+fn list_has_every_tool() {
+    assert_eq!(tool_list()["tools"].as_array().unwrap().len(), 12);
 }
 
 #[tokio::test]

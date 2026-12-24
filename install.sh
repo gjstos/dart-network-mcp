@@ -153,6 +153,11 @@ fetch_skill "$tmp/SKILL.md" || exit 1
 mkdir -p "$data_dir" "$bin_dir"
 chmod 700 "$data_dir"
 
+# No macOS a chave do banco pertence ao build que a gravou: o instalado a entrega ao novo.
+if [[ -x "$bin_path" ]] && "$bin_path" --help 2>/dev/null </dev/null | grep -q -- --hand-over-key; then
+  "$bin_path" --hand-over-key "$staged"
+fi
+
 # Remove antes de copiar: o macOS mata binário assinado sobrescrito no mesmo inode.
 rm -f "$bin_path"
 cp "$staged" "$bin_path"

@@ -1,6 +1,7 @@
 //! Shared wiring: one `Core` per daemon, handed to every MCP connection.
 use crate::manager::Manager;
 use crate::store::Store;
+use crate::upgrade::Updates;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -9,6 +10,7 @@ pub struct Core {
     pub store: Arc<Store>,
     pub data_dir: PathBuf,
     pub manager: Arc<Manager>,
+    pub updates: Updates,
 }
 
 /// Mirrors Dart `toolError`: `{"error": {"code", "message", ...extra}}`.

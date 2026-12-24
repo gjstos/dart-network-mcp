@@ -1,5 +1,5 @@
 //! Exclusivity: no legacy (Dart) MCP process may stay alive once the Rust runtime is in charge.
-use crate::daemon::{DaemonInfo, daemon_info_path, read_daemon_info};
+use crate::daemon::{DaemonInfo, RUNTIME, current_build_id, daemon_info_path, read_daemon_info};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -274,13 +274,53 @@ fn terminate(ident: &Identity, pids: &[u32], term_wait: Duration) -> (Vec<u32>, 
     pids.iter().partition(|p| !alive(**p))
 }
 
+fn running_dir(dir: &Path) -> PathBuf {
+    dir.join("running")
+}
+
+/// Marks this process as Rust while the guard lives. Binary path and age cannot tell a Rust proxy
+/// that outlived an upgrade from a Dart one, and only the Dart one has to go.
+pub fn register(dir: &Path) -> Registration {
+    let path = running_dir(dir).join(std::process::id().to_string());
+    let _ = std::fs::create_dir_all(running_dir(dir)).and_then(|()| std::fs::write(&path, ""));
+    Registration(path)
+}
+
+pub struct Registration(PathBuf);
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Live registered PIDs; marks left by killed processes are removed.
+fn registered(dir: &Path) -> Vec<u32> {
+    let Ok(entries) = std::fs::read_dir(running_dir(dir)) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let pid = e.file_name().to_str()?.parse().ok()?;
+            if alive(pid) {
+                return Some(pid);
+            }
+            let _ = std::fs::remove_file(e.path());
+            None
+        })
+        .collect()
+}
+
 fn ask_shutdown(info: &DaemonInfo) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], info.port));
     let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(1)) else {
         return false;
     };
     let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
-    let msg = serde_json::json!({"token": info.token, "shutdown": true}).to_string() + "\n";
+    let msg = serde_json::json!({"token": info.token, "shutdown": true, "runtime": RUNTIME})
+        .to_string()
+        + "\n";
     if s.write_all(msg.as_bytes()).is_err() {
         return false;
     }
@@ -295,6 +335,7 @@ pub fn evict_legacy(dir: &Path) -> Report {
     let me = std::process::id();
     let mut protected = vec![me];
     protected.extend(parent_pid());
+    protected.extend(registered(dir));
     let mut targets: Vec<u32> = Vec::new();
 
     if let Some(info) = read_daemon_info(dir) {
@@ -358,6 +399,13 @@ pub fn run(dir: &Path) -> i32 {
     let r = evict_legacy(dir);
     if !r.killed.is_empty() {
         eprintln!("dart-network-mcp: legacy processes stopped: {:?}", r.killed);
+    }
+    // A daemon of another build would keep serving the clients it already has.
+    if let Some(info) = read_daemon_info(dir)
+        && info.is_rust()
+        && info.build != current_build_id()
+    {
+        ask_shutdown(&info);
     }
     if r.remaining.is_empty() {
         0
